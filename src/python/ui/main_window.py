@@ -28,7 +28,7 @@ from communication.simulator import SimulatedMachine
 from machine.config import AppConfig, save_config
 from machine.line_test import LineTest
 from machine.motion import MotionController
-from machine.safety import can_home, can_move, check_target, speed_cap
+from machine.safety import can_home, can_move, can_start_sewing, check_target, speed_cap
 from machine.state import MachineModel, MachineState
 
 from . import theme
@@ -38,9 +38,11 @@ from .log_panel import LogPanel
 from .plate_view import PlateView
 from .sensors_panel import SensorsPanel
 from .settings_dialog import SettingsDialog
+from .sewing_panel import SewingPanel
 from .widgets import Led, panel
 
 APP_TITLE = "Brodeuse — Pilotage"
+SIM_SEWING_RPM = 600  # vitesse simulée « réglée à la main » à la connexion (firmware v2)
 ui_log = logging.getLogger("brodeuse.ui")
 
 
@@ -118,11 +120,13 @@ class MainWindow(QMainWindow):
         sl.setSpacing(10)
         self.jog = JogPanel(self.config.manual.increments_mm)
         self.line_panel = LinePanel(self.config)
+        self.sewing = SewingPanel()
         self.sensors = SensorsPanel()
         self.tabs = QTabWidget()
         self.tabs.addTab(self.jog, "Pilotage manuel")
         self.tabs.addTab(self.line_panel, "Ligne de test")
         sl.addWidget(self.tabs)
+        sl.addWidget(self.sewing)
         sl.addWidget(self.sensors)
         sl.addStretch(1)
         scroll = QScrollArea()
@@ -206,7 +210,7 @@ class MainWindow(QMainWindow):
         self.estop_button.setMinimumSize(150, 56)
         self.estop_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.estop_button.setToolTip(
-            "Arrêt logiciel immédiat des axes (touche Échap).\n"
+            "Arrêt logiciel immédiat des axes et du moteur de couture (touche Échap).\n"
             "Ne remplace PAS un arrêt d'urgence matériel câblé, indépendant du PC.")
         self.estop_button.clicked.connect(self.stop)
         estop_col = QVBoxLayout()
@@ -250,10 +254,12 @@ class MainWindow(QMainWindow):
             machine.addSeparator() if item is None else machine.addAction(item)
 
         sim = mb.addMenu("&Simulation")
-        sewing = sim.addMenu("Machine à coudre simulée")
+        sewing = sim.addMenu("Vitesse de couture réglée à la main (simulée)")
+        sewing.setToolTipsVisible(True)
+        sewing.setToolTip("En firmware v2, l'aiguille ne tourne que relais en marche (M140)")
         self.sewing_group = QActionGroup(self)
         for rpm in (0, 300, 600, 860):
-            act = QAction("Arrêtée" if rpm == 0 else f"{rpm} tr/min", self, checkable=True)
+            act = QAction("Bouton au minimum (0 tr/min)" if rpm == 0 else f"{rpm} tr/min", self, checkable=True)
             act.setData(rpm)
             act.setChecked(rpm == 0)
             act.triggered.connect(lambda _=False, r=rpm: self.sim and self.sim.set_sewing_rpm(r))
@@ -299,6 +305,9 @@ class MainWindow(QMainWindow):
         c.command_status.connect(lambda cmd, status: self.command_label.setText(f"{cmd}  —  {status}"))
         c.calibration_changed.connect(self.jog.set_progress)
         c.config_changed.connect(self._apply_config_to_ui)
+        c.sewing_changed.connect(self._refresh)
+        self.sewing.start_requested.connect(self._confirm_sewing_start)
+        self.sewing.stop_requested.connect(self._sewing_stop)
         lt = self.line_test
         self.line_panel.arm_requested.connect(self._confirm_line)
         self.line_panel.stop_requested.connect(self.stop)
@@ -362,8 +371,11 @@ class MainWindow(QMainWindow):
         self.link = link
         self.act_window.setChecked(False)
         self.act_cut.setChecked(False)
+        rpm = SIM_SEWING_RPM if (self.sim is not None and self.sim.sewing_relay) else 0
+        if self.sim is not None:
+            self.sim.set_sewing_rpm(rpm)
         for act in self.sewing_group.actions():
-            act.setChecked(act.data() == 0)
+            act.setChecked(act.data() == rpm)
         self.plate.trace_clear()
         self.line_panel.set_progress("")
         link.start()
@@ -413,13 +425,27 @@ class MainWindow(QMainWindow):
         self.log.add_message("warning", "ARRÊT logiciel demandé")
         ui_log.warning("ARRÊT logiciel demandé")
 
+    def _confirm_sewing_start(self) -> None:
+        decision = can_start_sewing(self.model.state, self.model.status)
+        if not decision:
+            self._message("warning", f"Moteur de couture : marche refusée ({decision.reason})")
+            return
+        if self._confirm("Mettre le moteur de couture en marche",
+                         "Le relais va alimenter le moteur : l'aiguille pique à la vitesse réglée à la main "
+                         "sur la machine.\n\nMains et objets hors de la zone de l'aiguille ?"):
+            self.controller.set_sewing_motor(True)
+
+    def _sewing_stop(self) -> None:
+        if not self.controller.set_sewing_motor(False):
+            self.statusBar().showMessage("Moteur de couture : aucune carte qui pilote le relais", 4000)
+
     def _confirm_line(self, plan) -> None:
         if not self._confirm(
                 "Armer la ligne de test",
                 f"Ligne de {plan.length_mm:g} mm à {plan.angle_deg:g}°, points de {plan.stitch_mm:g} mm "
                 f"(≈ {plan.stitches} points, cadre à {plan.speed_mm_s:.1f} mm/s pendant les fenêtres).\n\n"
                 "La carte passe en mode broderie : le cadre n'avance que lorsque l'aiguille est hors du tissu. "
-                "Lancez ensuite la machine à coudre à vitesse régulière.\n\n"
+                "Mettez ensuite le moteur de couture en marche (vitesse régulière, réglée à la main).\n\n"
                 "Le tissu est-il tendu dans le cadre et le cadre dégagé ?"):
             return
         self.plate.trace_clear()
@@ -618,6 +644,8 @@ class MainWindow(QMainWindow):
             cap=None if homed else speed_cap(cfg, False),
             can_home=bool(can_home(state, st)), calibrating=self.controller.calibrating)
 
+        self.sewing.refresh(m, self.controller.sewing_request, can_start_sewing(state, st),
+                            self.controller.can_stop_sewing)
         self.sensors.refresh(m, cfg.safety.watchdog_enabled)
         self.line_panel.refresh(m, cfg)
         self._refresh_alarm_banner(state, st)
@@ -638,12 +666,13 @@ class MainWindow(QMainWindow):
     def _refresh_alarm_banner(self, state: MachineState, st) -> None:
         if state is MachineState.ALARM and st is not None:
             causes = [t for flag, t in ALARM_TEXT.items() if st.alarms & flag & BLOCKING_ALARMS]
-            self.alarm_text.setText("Alarme : " + ", ".join(causes) + ". Axes arrêtés, déplacements bloqués.")
+            self.alarm_text.setText("Alarme : " + ", ".join(causes) +
+                                    ". Axes et moteur de couture arrêtés, déplacements bloqués.")
             self.alarm_button.setText("Acquitter…")
         elif state is MachineState.LOST:
             self.alarm_text.setText(
                 "Liaison perdue : la carte ne répond plus. Si le chien de garde est actif, elle a arrêté les axes "
-                "d'elle-même. Se reconnecter redémarre la carte : l'origine sera perdue.")
+                "et le moteur de couture d'elle-même. Se reconnecter redémarre la carte : l'origine sera perdue.")
             self.alarm_button.setText("Déconnecter")
         elif state is MachineState.STALE:
             self.alarm_text.setText("État inconnu : aucune donnée récente de la carte. Déplacements bloqués.")

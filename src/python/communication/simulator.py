@@ -6,6 +6,12 @@ développer et tester l'interface tant que le firmware v2 n'est pas flashé.
 Il se comporte comme un port série : ``write()`` reçoit des octets, ``read()`` renvoie
 les réponses. La physique est intégrée par pas de 1 ms, comme la tâche 1 kHz prévue
 dans le firmware. Les courses et la position de départ sont des valeurs fictives.
+
+Moteur de couture : la vitesse se règle à la main sur la machine (simulée par
+``set_sewing_rpm``) ; la carte ne fait que l'allumer et l'éteindre par un relais
+(``M140``). En firmware v2 simulé, l'aiguille ne tourne donc que relais en marche.
+En firmware v1 simulé, le relais n'est pas piloté : l'aiguille tourne dès que la
+vitesse simulée est non nulle, comme avant.
 """
 from __future__ import annotations
 
@@ -111,6 +117,7 @@ class SimulatedMachine:
         steps_per_mm: float = 80.0,
         clock=time.monotonic,
         firmware_version: int = 2,
+        sewing_relay: bool = True,
     ) -> None:
         self._clock = clock
         self._lock = threading.Lock()
@@ -118,6 +125,10 @@ class SimulatedMachine:
         self.firmware_version = firmware_version
         if firmware_version == 1:
             self.description = "SIMULATION — firmware v1 actuel, aucune machine réelle"
+        # Relais du moteur de couture géré par le firmware simulé (M140, champ « ac »).
+        # False : firmware v2 d'avant le relais, pour tester l'interface dans ce cas.
+        self.sewing_relay = sewing_relay and firmware_version == 2
+        self._relay = False
         self._sew_rpm = 0.0
         self._sew_t0 = 0.0
         self._axes = {
@@ -174,17 +185,42 @@ class SimulatedMachine:
             self._window_edge(is_open, self._clock())
 
     def set_sewing_rpm(self, rpm: float) -> None:
-        """Simule la machine à coudre qui tourne : fenêtre ouverte 1/3 du tour."""
+        """Vitesse réglée à la main sur la machine. L'aiguille ne tourne que si le moteur
+        est alimenté (relais en marche en v2) ; fenêtre ouverte 1/3 du tour."""
         with self._lock:
             self._advance()
+            was_turning = self._sewing_turning()
             self._sew_rpm = max(0.0, rpm)
             self._sew_t0 = self._clock()
-            if not rpm:
+            if was_turning and not self._sewing_turning():
                 self._window_edge(False, self._clock())
 
     @property
     def sewing_rpm(self) -> float:
         return self._sew_rpm
+
+    @property
+    def relay_on(self) -> bool:
+        """Relais du moteur de couture commandé en marche (vérité simulée)."""
+        return self._relay
+
+    @property
+    def sewing_turning(self) -> bool:
+        return self._sewing_turning()
+
+    def _sewing_turning(self) -> bool:
+        powered = self._relay if self.sewing_relay else True  # sans relais piloté : alimenté à la main
+        return bool(self._sew_rpm) and powered
+
+    def _set_relay(self, on: bool) -> None:
+        """Change l'état du relais ; l'aiguille s'arrête là où elle est (fenêtre fermée)."""
+        was_turning = self._sewing_turning()
+        self._relay = on
+        now = self._clock()
+        if not was_turning and self._sewing_turning():
+            self._sew_t0 = now
+        elif was_turning and not self._sewing_turning():
+            self._window_edge(False, now)
 
     def _window_edge(self, is_open: bool, t: float) -> None:
         if is_open and not self._window_open:
@@ -222,6 +258,8 @@ class SimulatedMachine:
         self._va = 0
         self._m100 = V1_BOOT_WINDOW
         self._window_start = None
+        if self._relay:
+            self._set_relay(False)  # setup() : relais coupé avant toute autre chose
         for ax in self._axes.values():
             ax.halt()
             ax.homed = False
@@ -329,6 +367,8 @@ class SimulatedMachine:
     def _m110(self, p: dict[str, int]) -> str:
         for ax in self._axes.values():
             ax.halt()
+        if self.sewing_relay:
+            self._set_relay(False)
         return "ok M110"
 
     def _m111(self, p: dict[str, int]) -> str:
@@ -416,6 +456,19 @@ class SimulatedMachine:
                 ax.homed = False
         return f"ok M130 X{hx} Y{hy} F{f}"
 
+    def _m140(self, p: dict[str, int]) -> str:
+        if not self.sewing_relay:
+            return self._err(140, ErrorCode.UNKNOWN_COMMAND)
+        if not self._only(p, "S") or p.get("S") not in (0, 1):
+            return self._err(140, ErrorCode.BAD_PARAMETER)
+        if p["S"]:
+            if self._alarms & BLOCKING_ALARMS:
+                return self._err(140, ErrorCode.ALARM_ACTIVE)
+            self._set_relay(True)
+        else:
+            self._set_relay(False)  # l'arrêt est toujours accepté
+        return f"ok M140 S{int(self._relay)}"
+
     # ---------------------------------------------------------------- physique
 
     def _endstops(self) -> Endstops:
@@ -435,7 +488,7 @@ class SimulatedMachine:
         self._last_update += steps * DT
 
     def _tick(self, t: float) -> None:
-        if self._sew_rpm:
+        if self._sewing_turning():
             phase = ((t - self._sew_t0) * self._sew_rpm / 60.0) % 1.0
             lo, hi = self.WINDOW_PHASE
             is_open = lo <= phase < hi
@@ -444,11 +497,13 @@ class SimulatedMachine:
         if (
             self._watchdog_ms
             and t - self._last_valid > self._watchdog_ms / 1000
-            and any(ax.active for ax in self._axes.values())
+            and (any(ax.active for ax in self._axes.values()) or self._relay)
         ):
             for ax in self._axes.values():
                 ax.halt()
             self._alarms |= Alarm.WATCHDOG
+        if self._relay and self._alarms & BLOCKING_ALARMS:
+            self._set_relay(False)  # toute alarme bloquante coupe le moteur de couture
         for name, ax in self._axes.items():
             self._tick_axis(name, ax)
 
@@ -516,4 +571,5 @@ class SimulatedMachine:
             moving_y=y.active,
             alarms=self._alarms,
             window_us=self._va,
+            sewing_motor=self._relay if self.sewing_relay else None,
         )

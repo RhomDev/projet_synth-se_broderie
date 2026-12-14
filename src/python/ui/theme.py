@@ -72,6 +72,9 @@ QPushButton[role="stop-pad"] {{
     font-weight: 700; min-width: 64px; min-height: 64px; padding: 0;
 }}
 QPushButton[role="stop-pad"]:hover {{ background: #4a1a1d; }}
+QPushButton[role="danger"] {{ background: #3a1517; border: 1px solid #7a2a2e; color: #ffb4b6; font-weight: 700; }}
+QPushButton[role="danger"]:hover {{ background: #4a1a1d; }}
+QPushButton[role="danger"]:disabled {{ background: #171b21; border-color: #22282f; color: #4d5661; }}
 QPushButton[role="estop"] {{
     background: #c62f35; border: 2px solid #ff6a6f; color: white;
     font-size: 14pt; font-weight: 800; border-radius: 8px; padding: 6px 22px;

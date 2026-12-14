@@ -10,7 +10,7 @@ Ce projet multidisciplinaire associe mécanique, électronique de puissance, mic
 * **Mécanique :** Plateau 2 axes ($X/Y$) guidé sur rails linéaires et entraîné par courroies crantées GT2 supportant le cadre de broderie textile.
 * **Électronique de Commande :** Carte mère **MKS Base V1.4** (microcontrôleur ATmega2560 cadencé à $16\text{ MHz}$ + drivers pas-à-pas A4982 intégrés).
 * **Synchronisation Critique :** Détection optique ultra-rapide de l'aiguille en position haute via une **fourche infrarouge H21A1**, conditionnée par une carte comparatrice AOP (LM741) conçue sur mesure.
-* **Puissance Moteur :** Régulation continue de la vitesse du moteur secteur $230\text{ V AC}$ de la machine par découpe de phase avec un **Module Variateur AC RobotDyn** (TRIAC isolé optiquement).
+* **Moteur de couture :** moteur secteur $230\text{ V AC}$ de la machine, **vitesse réglée à la main**. La carte ne fait que l'allumer et l'éteindre par un **relais** (moteur sur le contact NO) commandé par la broche **PD2** de l'ATmega2560 (**D19**, connecteur Z+ de la MKS Base ; à ne pas confondre avec D2 = PE4, fin de course X+). Commande série `M140 S1` / `M140 S0`, état dans le champ `ac` de `M111` : voir [Protocole_Serie.md](docs/05_Logiciel_et_Firmware/Protocole_Serie.md). Le variateur à découpe de phase (RobotDyn / TRIAC, sketch `src/arduino/pilotage_variateur/`) est **en pause**.
 * **Chaîne Logicielle :** Pipeline Python pour la vectorisation de motifs, génération de G-code spécialisé et streamer série temps réel vers le firmware Arduino.
 
 ---

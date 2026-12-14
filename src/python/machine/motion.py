@@ -7,6 +7,10 @@ Jog continu :
   dans le sens demandé. Même si le PC se fige, la carte s'arrête à la limite.
 Le relâchement du bouton envoie M120 X0/Y0 : arrêt sur rampe, qui remplace le
 mouvement en cours.
+
+Moteur de couture : marche/arrêt par relais (M140), vitesse réglée à la main. L'ARRÊT
+logiciel (M110) coupe aussi le relais côté firmware ; la déconnexion et la fermeture
+de l'application passent par cet ARRÊT.
 """
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ from communication.link import CommandResult, LinkState, MachineLink, Outcome
 from communication.protocol import MachineStatus
 
 from .config import AppConfig, save_config
-from .safety import can_home, can_move, check_relative, check_target, soft_bounds, speed_cap
+from .safety import can_home, can_move, can_start_sewing, check_relative, check_target, soft_bounds, speed_cap
 from .state import MachineModel
 
 log = logging.getLogger("brodeuse.mouvement")
@@ -33,6 +37,7 @@ class MotionController(QObject):
     command_status = Signal(str, str)  # commande, statut (envoyée, confirmée, refusée…)
     calibration_changed = Signal(str)  # avancement ; chaîne vide = terminé
     config_changed = Signal()
+    sewing_changed = Signal()  # demande de marche/arrêt du moteur de couture envoyée ou close
 
     def __init__(self, model: MachineModel, config: AppConfig, parent=None) -> None:
         super().__init__(parent)
@@ -47,6 +52,10 @@ class MotionController(QObject):
         self._calib: dict | None = None
         self.jog_speed_mm_s = config.manual.speed_mm_s
         self.jog_accel_mm_s2 = config.manual.accel_mm_s2
+        # Moteur de couture : état demandé, en attente de confirmation par « ac » (M111).
+        self.sewing_request: bool | None = None
+        self._sewing_off_by_app = False  # dernier arrêt demandé par l'application
+        self._sewing_was_on = False
         model.reboot_detected.connect(self._on_reboot)
 
     # ------------------------------------------------------------ liaison
@@ -62,6 +71,9 @@ class MotionController(QObject):
         self._link = None
         self._sent.clear()
         self._jog = (0, 0)
+        self.sewing_request = None
+        self._sewing_was_on = False
+        self.sewing_changed.emit()
         if self._calib:
             self._calib = None
             self.calibration_changed.emit("")
@@ -119,6 +131,9 @@ class MotionController(QObject):
         text = str(result.command)
         status = result.outcome.value + (f" ({result.detail})" if result.detail else "")
         self.command_status.emit(text, status)
+        if result.command.code == p.SEWING_MOTOR_CODE and result.outcome is not Outcome.CONFIRMED:
+            self.sewing_request = None  # la carte n'a pas accepté : l'état affiché reste celui de « ac »
+            self.sewing_changed.emit()
         if result.outcome is Outcome.SENT:
             pass  # ligne v1 : envoyée, aucun accusé possible (affiché dans la barre d'état)
         elif result.outcome is Outcome.CONFIRMED:
@@ -261,10 +276,65 @@ class MotionController(QObject):
         self._homing = False
         if self._link is None or self._link.protocol == 1:
             return  # firmware v1 : l'application n'a lancé aucun mouvement
-        self._send(p.stop_all(), urgent=True)
+        self._sewing_off_by_app = True
+        if self.sewing_request:
+            self.sewing_request = None  # la marche en file est annulée par l'arrêt
+            self.sewing_changed.emit()
+        self._send(p.stop_all(), urgent=True)  # le firmware coupe aussi le relais
 
     def clear_alarms(self) -> None:
         self._send(p.clear_alarms())
+
+    # ------------------------------------------------- moteur de couture
+
+    def set_sewing_motor(self, on: bool) -> bool:
+        """Marche (après contrôle) ou arrêt (toujours tenté, prioritaire) du moteur de couture."""
+        if on:
+            decision = can_start_sewing(self.model.state, self.model.status)
+            if not decision:
+                self.message.emit("warning", f"Moteur de couture : marche refusée ({decision.reason})")
+                return False
+            self._sewing_off_by_app = False
+            self.sewing_request = True
+            self._send(p.set_sewing_motor(True))
+        else:
+            if not self._can_send_sewing_off():
+                return False
+            self._sewing_off_by_app = True
+            self.sewing_request = False
+            self._send(p.set_sewing_motor(False), urgent=True)
+        self.sewing_changed.emit()
+        return True
+
+    @property
+    def can_stop_sewing(self) -> bool:
+        return self._can_send_sewing_off()
+
+    def _can_send_sewing_off(self) -> bool:
+        """Faux seulement si l'on sait que la carte ne pilote pas le relais (v1, ou v2 sans « ac »)."""
+        if self._link is None or self._link.protocol != 2:
+            return False
+        st = self.model.status
+        return not (st is not None and self.model.fresh and not st.sewing_relay_supported)
+
+    def _track_sewing(self, st: MachineStatus) -> None:
+        on = bool(st.sewing_motor)
+        if self.sewing_request is not None and st.sewing_motor is self.sewing_request:
+            self.sewing_request = None  # demande confirmée par la ligne d'état
+            self.sewing_changed.emit()
+        if self._sewing_was_on and not on:
+            if self._sewing_off_by_app:
+                self.message.emit("info", "Moteur de couture arrêté (relais coupé, confirmé par la carte)")
+            else:
+                self.message.emit("warning", "Moteur de couture coupé par la carte "
+                                             "(chien de garde, alarme bloquante ou redémarrage)")
+            self.sewing_request = None
+            self.sewing_changed.emit()
+        elif not self._sewing_was_on and on:
+            self.message.emit("info", "Moteur de couture en marche (relais collé, confirmé par la carte)")
+        self._sewing_was_on = on
+        if on:
+            self._sewing_off_by_app = False
 
     # ------------------------------------------------- mesure des courses
 
@@ -287,6 +357,7 @@ class MotionController(QObject):
         self.calibration_changed.emit(f"Mesure de la course {axis} : avance lente vers {axis}max…")
 
     def on_status(self, st: MachineStatus) -> None:
+        self._track_sewing(st)
         if self._homing and not st.moving:
             self._homing = False
             if st.homed:

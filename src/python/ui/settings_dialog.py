@@ -180,8 +180,9 @@ class SettingsDialog(QDialog):
         if self._original.safety.watchdog_enabled and not cfg.safety.watchdog_enabled:
             answer = QMessageBox.warning(
                 self, "Désactiver le chien de garde ?",
-                "Sans chien de garde, si le PC ou l'application plante pendant un mouvement, "
-                "les axes continuent jusqu'aux fins de course.\n\nDésactiver quand même ?",
+                "Sans chien de garde, si le PC ou l'application plante, les axes continuent "
+                "jusqu'aux fins de course et le moteur de couture reste en marche.\n\n"
+                "Désactiver quand même ?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )

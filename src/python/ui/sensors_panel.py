@@ -29,12 +29,11 @@ class SensorsPanel(QFrame):
         self.origin = IndicatorTile("Origine machine", "Prise d'origine sur Xmin et Ymin")
         self.watchdog = IndicatorTile("Chien de garde", "Arrêt des axes par la carte si le PC se tait")
         self.alarms = IndicatorTile("Alarmes", "Bits « al » de la ligne d'état M111")
-        self.ac_motor = IndicatorTile("Moteur AC", "Module de pilotage AC pas encore disponible")
 
         grid = QGridLayout()
         grid.setSpacing(6)
         tiles = [self.link, self.mode, self.x_min, self.x_max, self.y_min, self.y_max,
-                 self.window, self.origin, self.watchdog, self.alarms, self.ac_motor]
+                 self.window, self.origin, self.watchdog, self.alarms]
         for i, tile in enumerate(tiles):
             grid.addWidget(tile, i // 2, i % 2)
         lay = QVBoxLayout(self)
@@ -42,7 +41,6 @@ class SensorsPanel(QFrame):
         lay.setSpacing(10)
         lay.addWidget(section_title("Capteurs et état"))
         lay.addLayout(grid)
-        self.ac_motor.set_state("inactive", "non disponible", "module AC à venir (étape 5)")
 
     def refresh(self, model: MachineModel, watchdog_enabled: bool) -> None:
         link = model.link_state
@@ -103,13 +101,13 @@ class SensorsPanel(QFrame):
             self.origin.set_state("warning", "non faite", "position non référencée")
 
         if st.alarms & Alarm.WATCHDOG:
-            self.watchdog.set_state("error", "déclenché", "axes arrêtés par la carte")
+            self.watchdog.set_state("error", "déclenché", "axes et moteur de couture arrêtés par la carte")
         elif model.watchdog_ms:
             self.watchdog.set_state("ok", f"actif ({model.watchdog_ms} ms)")
         elif watchdog_enabled:
             self.watchdog.set_state("warning", "non confirmé", "réglage en cours d'envoi")
         else:
-            self.watchdog.set_state("warning", "désactivé", "aucun arrêt si le PC plante")
+            self.watchdog.set_state("warning", "désactivé", "aucun arrêt (axes, moteur) si le PC plante")
 
         self._alarms(st)
 

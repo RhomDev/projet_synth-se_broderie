@@ -7,7 +7,7 @@ tags:
   - firmware
   - protocole
   - serie
-statut: v1 en service ; v2 validé, écrit dans src/arduino/controle_moteur_v2, pas encore flashé
+statut: v1 en service ; v2 validé, écrit dans src/arduino/controle_moteur_v2 ; M140 (relais du moteur de couture) ajouté le 09/12/2026, pas encore testé sur la carte
 aliases:
   - Protocole Série
   - Protocole v2
@@ -19,6 +19,7 @@ Référence commune au firmware (`src/arduino/controle_moteur_step/main_controle
 
 - **v1** : ce que fait le firmware actuellement flashé.
 - **v2** : évolution validée le 12/11/2026, écrite dans `src/arduino/controle_moteur_v2/` (compilée, **pas encore flashée ni testée**). Tant qu'elle n'est pas flashée, l'application la sert par un simulateur étiqueté « SIMULATION ».
+- **Moteur de couture** (09/12/2026) : la vitesse se règle **à la main** sur la machine ; la carte ne fait que l'allumer et l'éteindre par un relais sur **PD2 (D19)**, commande `M140` (§ 3.7). Le variateur à découpe de phase est en pause : aucune consigne de vitesse moteur n'existe dans le protocole.
 
 ---
 
@@ -70,16 +71,17 @@ Unités : positions en micropas (int32) ; vitesses dans l'unité v1 (−32 768 �
 
 | Commande | Paramètres | Effet | Réponse si acceptée |
 | :--- | :--- | :--- | :--- |
-| `M110` | — | arrêt immédiat de X et Y ; annule mouvements et prise d'origine | `ok M110` |
+| `M110` | — | arrêt immédiat de X et Y ; annule mouvements et prise d'origine ; **coupe le relais du moteur de couture** | `ok M110` |
 | `M111` | — | état complet (§ 3.3) | `ok M111 t=… x=… …` |
 | `M112` | `S0` ou `S1` | mode : 0 = broderie (pas émis seulement fenêtre ouverte), 1 = manuel (pas émis à tout moment) | `ok M112 S<m>` |
-| `M113` | `T0` ou `T100`…`T5000` | chien de garde : sans ligne valide pendant T ms alors qu'un axe a une consigne non nulle → arrêt comme `M110`, alarme bit 0. `T0` = coupé | `ok M113 T<ms>` |
+| `M113` | `T0` ou `T100`…`T5000` | chien de garde : sans ligne valide pendant T ms alors qu'un axe a une consigne non nulle **ou que le relais du moteur est en marche** → arrêt comme `M110` (axes et relais), alarme bit 0. `T0` = coupé | `ok M113 T<ms>` |
 | `M114` | — | acquitte toutes les alarmes | `ok M114` |
 | `M120` | `X<v>` et/ou `Y<v>` | consigne de vitesse avec rampe (jog continu) | `ok M120 X<vx> Y<vy>` (consignes des deux axes) |
 | `M121` | `A<a>` et/ou `V<v>` | accélération (1 à 16 000 000 µpas/s²) et vitesse max (1 à 32 768) des mouvements | `ok M121 A<a> V<v>` |
 | `M122` | `X<dx>` et/ou `Y<dy>` | déplacement relatif (µpas), profil trapèze | `ok M122 X<dx> Y<dy>` (accepté, pas terminé) |
 | `M123` | `X<x>` et/ou `Y<y>` | déplacement absolu (µpas) ; refusé si l'origine de l'axe n'est pas faite | `ok M123 X<x> Y<y>` |
 | `M130` | `X1` et/ou `Y1`, `F<v>` optionnel | prise d'origine : vers Xmin/Ymin à la vitesse F, recul lent jusqu'au relâchement, position = 0 | `ok M130 X<0/1> Y<0/1> F<v>` (démarrée) |
+| `M140` | `S0` ou `S1` | moteur de couture : `S1` = relais en marche, `S0` = relais coupé (§ 3.7) | `ok M140 S<état du relais>` |
 
 Règles :
 - `M120`, `M122`, `M123` et `M130` ne sont acceptés **qu'en mode manuel** (première version).
@@ -90,7 +92,7 @@ Règles :
 ### 3.3 Ligne d'état (`M111`)
 
 ```
-ok M111 t=123456 x=1200 y=3400 vx=0 vy=-800 es=0 win=1 mode=1 home=3 mv=2 al=0 va=28500
+ok M111 t=123456 x=1200 y=3400 vx=0 vy=-800 es=0 win=1 mode=1 home=3 mv=2 al=0 va=28500 ac=0
 ```
 
 | Champ | Type | Sens |
@@ -105,6 +107,7 @@ ok M111 t=123456 x=1200 y=3400 vx=0 vy=-800 es=0 win=1 mode=1 home=3 mv=2 al=0 v
 | `mv` | 0–3 | bit 0 : X en mouvement ; bit 1 : Y en mouvement |
 | `al` | 0–15 | bit 0 chien de garde, bit 1 erreur de réception (**bloquants**) ; bit 2 / 3 : fin de course X / Y touchée pendant un mouvement (information) |
 | `va` | uint32 | durée de la dernière fenêtre en µs (32 bits) ; **0 tant qu'aucune fenêtre complète n'a été mesurée** |
+| `ac` | 0/1 | relais du moteur de couture commandé en marche (état de la sortie PD2, **pas une mesure de rotation**). Dernier champ ; absent dans les firmwares d'avant le 09/12/2026 : l'application en déduit que le relais n'est pas géré |
 
 ### 3.4 Codes d'erreur
 
@@ -127,6 +130,7 @@ ok M111 t=123456 x=1200 y=3400 vx=0 vy=-800 es=0 win=1 mode=1 home=3 mv=2 al=0 v
 | `A` | 80 000 µpas/s² (1 000 mm/s² à 80 µpas/mm) |
 | `V` | 2 097 (≈ 20 mm/s) |
 | `F` de `M130` | 1 049 (≈ 10 mm/s) |
+| relais du moteur de couture | coupé (écrit avant de passer PD2 en sortie) |
 
 ### 3.6 Précisions ajoutées en rédigeant ce document (validées le 12/11/2026)
 
@@ -140,6 +144,24 @@ Ajoutée en écrivant le firmware (à valider) :
 
 6. `M112 S0` (retour en mode broderie) arrête les mouvements v2 en cours (`M120` à `M130`), qui sont réservés au mode manuel. Les lignes `X…`/`Y…` ne sont pas touchées.
 
+### 3.7 Moteur de couture (relais, ajouté le 09/12/2026)
+
+Matériel : moteur 230 V AC sur le contact **NO** du relais (relais au repos = moteur arrêté) ; commande du relais sur **PD2 = D19** de l'ATmega2560 (connecteur Z+ / Z_MAX de la MKS Base). Attention : PD2 n'est **pas** D2 (D2 = PE4 = fin de course X+). Le niveau actif (haut ou bas) se règle par la constante `RELAIS_ACTIF_HAUT` du firmware.
+
+| Commande | Réponse | Refus |
+| :--- | :--- | :--- |
+| `M140 S1` | `ok M140 S1` | `err M140 2` (paramètre), `err M140 6` (alarme bloquante active) |
+| `M140 S0` | `ok M140 S0` | `err M140 2` (paramètre) seulement : l'arrêt est toujours accepté |
+
+Règles (demandées le 09/12/2026 : « que ça sécurise tout ») :
+
+7. Le relais est **coupé** : au démarrage (avant tout le reste de `setup()`), par `M110`, par `M140 S0`, par le chien de garde et dès qu'une alarme bloquante est active (chien de garde ou erreur de réception).
+8. Le chien de garde se déclenche aussi quand les axes sont à l'arrêt mais le relais en marche (complète la précision 3).
+9. `M140` est accepté dans les deux modes (manuel et broderie) : pas de verrouillage avec le mode, comme demandé le 12/11/2026.
+10. Côté application : l'ARRÊT logiciel (Échap), la déconnexion et la fermeture envoient `M110`, qui coupe aussi le relais ; quand la liaison est déclarée perdue, seuls `M110` et `M140 S0` sont encore tentés.
+
+Limites connues : `ac` est l'état **commandé** du relais, pas une mesure de rotation. Pendant un redémarrage de la carte (ouverture du port, signal DTR, ~1–2 s de chargeur d'amorçage), PD2 est une entrée et le firmware ne la commande pas : le relais suit alors le câblage (résistance de rappel du connecteur, module). Le firmware v1 ne commande jamais PD2.
+
 ---
 
 ## 4. Modifications nécessaires dans le firmware
@@ -150,6 +172,7 @@ Ajoutée en écrivant le firmware (à valider) :
 4. **Tâche à 1 kHz dans `loop()`** : rampes, profils `M122`/`M123`, automate de prise d'origine, chien de garde. Lecture des variables 32 bits partagées sous `cli()`/`sei()`.
 5. **Fin de course pendant un mouvement** : consigne à 0, bit d'alarme.
 6. **Entrées D51/D53 (TCST2300)** : ne pas activer les pull-ups internes. En parallèle des 33 kΩ externes, la résistance équivalente (~17 kΩ) passerait sous le minimum de 18,4 kΩ calculé dans `[[Capteur_Optique_TCST2300]]` pour saturer le phototransistor.
+7. **Relais du moteur de couture** (09/12/2026) : PD2 en sortie, niveau d'arrêt écrit avant le passage en sortie ; `M140` ; champ `ac` ; coupure par `M110`, chien de garde et alarme bloquante (§ 3.7).
 
 ---
 
@@ -167,6 +190,7 @@ Ajoutée en écrivant le firmware (à valider) :
 | `M122` | `move_relative(dx, dy)` |
 | `M123` | `move_absolute(x, y)` |
 | `M130` | `home(x, y, speed)` |
+| `M140` | `set_sewing_motor(on)` ; champ `ac` → `MachineStatus.sewing_motor` (`None` si absent) |
 | `X…` / `Y…` (v1) | `LegacySpeeds(vx, vy)` : sans réponse, utilisée par la ligne de test |
 
 ---

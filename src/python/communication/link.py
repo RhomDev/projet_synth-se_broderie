@@ -1,7 +1,9 @@
 """Liaison avec la carte : seul composant qui touche au port (réel ou simulé).
 
 Elle tourne dans son propre thread pour ne jamais bloquer l'interface :
-- file de commandes ; l'arrêt (M110) passe devant et annule les mouvements en attente ;
+- file de commandes ; l'arrêt (M110) passe devant et annule les mouvements en attente
+  (y compris une mise en marche du moteur de couture) ;
+- liaison perdue : seuls les arrêts (M110, M140 S0) sont encore tentés ;
 - une seule requête en vol : la réponse attendue est toujours connue ;
 - délai d'attente par réponse, détection de perte de liaison ;
 - interrogation périodique de l'état (M111), qui réarme aussi le chien de garde ;
@@ -228,7 +230,7 @@ class MachineLink(QThread):
                 if self.protocol == 1:
                     self._finish(pending, Outcome.CANCELLED, detail="firmware v1 : aucune commande transmise")
                     continue
-                if self._state is LinkState.LOST and pending.command.code != 110:
+                if self._state is LinkState.LOST and not getattr(pending.command, "is_safety_stop", False):
                     self._finish(pending, Outcome.CANCELLED, detail="liaison perdue")
                     continue
                 self._finish_result(self._transact(pending, poll=False))

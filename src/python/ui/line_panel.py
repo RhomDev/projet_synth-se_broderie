@@ -46,7 +46,8 @@ class LinePanel(QFrame):
         lay.addWidget(section_title("Ligne de test (broderie)"))
         intro = QLabel(
             "Le cadre avance à vitesse constante, mais la carte n'émet les pas que pendant la fenêtre "
-            "aiguille : chaque tour de machine fait un point. Armez la ligne, puis lancez la machine à coudre.")
+            "aiguille : chaque tour de machine fait un point. Armez la ligne, puis mettez le moteur de couture "
+            "en marche (vitesse réglée à la main).")
         intro.setWordWrap(True)
         intro.setProperty("role", "dim")
         lay.addWidget(intro)

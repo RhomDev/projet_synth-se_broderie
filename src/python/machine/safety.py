@@ -48,6 +48,33 @@ def can_move(state: MachineState, status: MachineStatus | None) -> Decision:
     return ALLOWED
 
 
+_SEWING_REFUSAL = {
+    MachineState.DISCONNECTED: "carte non connectée",
+    MachineState.CONNECTING: "connexion en cours",
+    MachineState.LOST: "liaison perdue",
+    MachineState.STALE: "état de la machine inconnu (données trop anciennes)",
+    MachineState.ALARM: "alarme active : acquittez-la d'abord",
+    MachineState.V1_DIAGNOSTIC: "firmware v1 : le relais du moteur de couture n'est pas piloté",
+}
+
+
+def can_start_sewing(state: MachineState, status: MachineStatus | None) -> Decision:
+    """Mise en marche du moteur de couture (M140 S1).
+
+    Pas de verrouillage sur le mode (manuel ou broderie) : choix de l'utilisateur.
+    L'arrêt (M140 S0), lui, n'est jamais refusé côté application.
+    """
+    if state in _SEWING_REFUSAL:
+        return Decision(False, _SEWING_REFUSAL[state])
+    if status is None:
+        return Decision(False, "état de la machine inconnu")
+    if not status.sewing_relay_supported:
+        return Decision(False, "ce firmware ne gère pas le relais (champ « ac » absent) : flashez la v2 à jour")
+    if status.blocking_alarm:
+        return Decision(False, "alarme active : acquittez-la d'abord")
+    return ALLOWED
+
+
 def can_home(state: MachineState, status: MachineStatus | None) -> Decision:
     decision = can_move(state, status)
     if decision and state is MachineState.MOVING:

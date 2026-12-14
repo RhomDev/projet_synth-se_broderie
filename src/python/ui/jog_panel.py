@@ -103,7 +103,7 @@ class JogPanel(QFrame):
             self._pad_buttons.append(b)
         stop = QPushButton("STOP")
         stop.setProperty("role", "stop-pad")
-        stop.setToolTip("Arrêt immédiat des axes (Échap)")
+        stop.setToolTip("Arrêt immédiat des axes et du moteur de couture (Échap)")
         stop.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         stop.clicked.connect(self.stop_requested)
         grid.addWidget(stop, 1, 1)

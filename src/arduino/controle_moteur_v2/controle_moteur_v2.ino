@@ -6,7 +6,11 @@
 //  - mêmes broches, même génération de pas (Timer 2 à 25 kHz, accumulateurs 16 bits) ;
 //  - M100, M101, M102 et les lignes X…/Y… gardent leur comportement v1 ;
 //  - ajoute les commandes v2 M110 à M130 (état, mode manuel, chien de garde,
-//    rampes, déplacements comptés, prise d'origine).
+//    rampes, déplacements comptés, prise d'origine) ;
+//  - M140 : marche/arrêt du moteur de couture par un relais sur PD2 (D19).
+//    La vitesse du moteur se règle à la main : aucune consigne de vitesse.
+//    Le relais est coupé au démarrage, par M110, par le chien de garde et
+//    par toute alarme bloquante.
 //
 //  Organisation :
 //  - interruptions : pas (Timer 2), réception/émission série, capteurs ;
@@ -57,6 +61,51 @@ enum { ERR_UNKNOWN = 1, ERR_PARAM, ERR_NOT_HOMED, ERR_HOMING, ERR_MANUAL_ONLY, E
 #define X_DIR  PF1   // D55
 #define Y_STEP PF6   // D60
 #define Y_DIR  PF7   // D61
+
+// --------------------------------------------------- relais du moteur de couture
+//
+// Commande du relais sur PD2 (D19 de l'Arduino Mega, connecteur Z+ / Z_MAX de la
+// MKS Base). Le moteur est câblé sur le contact NO : relais au repos = moteur arrêté.
+//
+// RELAIS_ACTIF_HAUT = niveau de PD2 qui ENCLENCHE le relais (moteur en marche) :
+//   1 : module actif à l'état haut (PD2 = HIGH → relais collé) ;
+//   0 : module actif à l'état bas  (PD2 = LOW  → relais collé).
+// À déterminer par l'essai SANS SECTEUR décrit dans README.md avant le premier
+// téléversement. Un mauvais choix démarre le moteur à la mise sous tension.
+//
+#define RELAIS_ACTIF_HAUT 1   // relais testé le 10/12/2026 : colle quand PD2 est à l'état haut
+
+#ifndef RELAIS_ACTIF_HAUT
+#error "Choisir RELAIS_ACTIF_HAUT (0 ou 1) selon le module relais : voir README.md, essai sans secteur"
+#endif
+#if RELAIS_ACTIF_HAUT != 0 && RELAIS_ACTIF_HAUT != 1
+#error "RELAIS_ACTIF_HAUT doit valoir 0 ou 1"
+#endif
+
+#define RELAIS_BIT PD2
+
+// Une seule instruction (sbi/cbi) : atomique, utilisable partout.
+static inline void relais_arret() {
+#if RELAIS_ACTIF_HAUT
+  PORTD &= ~(1 << RELAIS_BIT);
+#else
+  PORTD |= (1 << RELAIS_BIT);
+#endif
+}
+
+static inline void relais_marche() {
+#if RELAIS_ACTIF_HAUT
+  PORTD |= (1 << RELAIS_BIT);
+#else
+  PORTD &= ~(1 << RELAIS_BIT);
+#endif
+}
+
+// État commandé (registre de sortie), pas une mesure de rotation du moteur.
+static inline bool relais_en_marche() {
+  bool haut = PORTD & (1 << RELAIS_BIT);
+  return RELAIS_ACTIF_HAUT ? haut : !haut;
+}
 
 // ------------------------------------------------- variables des interruptions
 
@@ -128,6 +177,11 @@ static uint32_t pmasque = 0;
 // ======================================================================= setup
 
 void setup() {
+  // --- Relais du moteur de couture : coupé AVANT de passer la broche en sortie ---
+  // (niveau d'arrêt écrit d'abord : aucune impulsion de marche au démarrage)
+  relais_arret();
+  DDRD |= (1 << RELAIS_BIT);
+
   // --- Fenêtre aiguille : PB2 (D51, SD_MOSI) et PB0 (D53, SD_SS) en entrée ---
   // Pas de pull-up interne : les TCST2300 ont leur 33 kΩ externe (voir la fiche capteur).
   DDRB &= ~((1 << PB2) | (1 << PB0));
@@ -480,12 +534,16 @@ static void armer_deplacement(uint8_t a, int32_t cible) {
   axe[a].mode = MODE_MOVE;
 }
 
-// Tâche à 1 kHz : rampes, profils trapèze, prise d'origine, chien de garde.
+// Tâche à 1 kHz : rampes, profils trapèze, prise d'origine, chien de garde,
+// coupure du relais sur alarme bloquante.
 static void tache_1khz() {
-  if (chien_ms && axes_actifs() && (uint32_t)(millis() - derniere_ligne_ms) > chien_ms) {
+  if (chien_ms && (axes_actifs() || relais_en_marche()) &&
+      (uint32_t)(millis() - derniere_ligne_ms) > chien_ms) {
     arreter_tout();
+    relais_arret();
     alarmes |= AL_WATCHDOG;
   }
+  if (alarmes & AL_BLOCKING) relais_arret();   // ex. erreur de réception levée par l'ISR
   for (uint8_t a = 0; a < 2; a++) gerer_axe(a);
 }
 
@@ -680,8 +738,9 @@ static void executer(uint16_t code) {
       return;
 
     // ------------------------------------------------------------------ v2
-    case 110:                                     // arrêt immédiat
+    case 110:                                     // arrêt immédiat : axes et moteur de couture
       arreter_tout();
+      relais_arret();
       repondre_debut(110);
       tx_put('\n');
       return;
@@ -708,6 +767,7 @@ static void executer(uint16_t code) {
       tx_champ("mv", (axe[0].mode != MODE_IDLE ? 1 : 0) | (axe[1].mode != MODE_IDLE ? 2 : 0));
       tx_champ("al", alarmes);
       tx_str(" va="); tx_u32(va);
+      tx_champ("ac", relais_en_marche() ? 1 : 0);
       tx_put('\n');
       return;
     }
@@ -838,6 +898,19 @@ static void executer(uint16_t code) {
       tx_put('\n');
       return;
     }
+
+    case 140:                                     // moteur de couture (relais PD2)
+      if (!seulement("S") || !A_PARAM('S') || (PV('S') != 0 && PV('S') != 1)) { repondre_err(140, ERR_PARAM); return; }
+      if (PV('S')) {
+        if (alarmes & AL_BLOCKING) { repondre_err(140, ERR_ALARM); return; }
+        relais_marche();
+      } else {
+        relais_arret();                           // l'arrêt est toujours accepté
+      }
+      repondre_debut(140);
+      tx_param('S', relais_en_marche() ? 1 : 0);
+      tx_put('\n');
+      return;
 
     default:
       repondre_err(code, ERR_UNKNOWN);

@@ -26,6 +26,7 @@ LINE_MAX = 64
 INT32_MIN, INT32_MAX = -(2**31), 2**31 - 1
 
 MOTION_CODES = frozenset({120, 122, 123, 130})
+SEWING_MOTOR_CODE = 140  # relais du moteur de couture (marche/arrêt, vitesse réglée à la main)
 
 
 class ProtocolError(Exception):
@@ -196,7 +197,13 @@ class Command:
 
     @property
     def is_motion(self) -> bool:
-        return self.code in MOTION_CODES
+        """Commande qui met quelque chose en mouvement : annulée en file par un arrêt (M110)."""
+        return self.code in MOTION_CODES or (self.code == SEWING_MOTOR_CODE and dict(self.params).get("S") == 1)
+
+    @property
+    def is_safety_stop(self) -> bool:
+        """Arrêt (M110, M140 S0) : transmis même quand la liaison est déclarée perdue."""
+        return self.code == 110 or (self.code == SEWING_MOTOR_CODE and dict(self.params).get("S") == 0)
 
     def encode(self) -> bytes:
         text = " ".join([self.name, *(f"{k}{v}" for k, v in self.params)])
@@ -209,7 +216,7 @@ class Command:
 
 
 def stop_all() -> Command:
-    """M110 : arrêt immédiat des deux axes."""
+    """M110 : arrêt immédiat des deux axes et coupure du relais du moteur de couture."""
     return Command(110)
 
 
@@ -263,6 +270,16 @@ def move_relative(dx: int | None = None, dy: int | None = None) -> Command:
 def move_absolute(x: int | None = None, y: int | None = None) -> Command:
     """M123 : déplacement absolu en micropas (origine requise)."""
     return Command(123, _axis_params(x, y, INT32_MIN, INT32_MAX, "position"))
+
+
+def set_sewing_motor(on: bool) -> Command:
+    """M140 : moteur de couture en marche (S1) ou arrêté (S0) par le relais de PD2 (D19).
+
+    Pas de consigne de vitesse : elle se règle à la main sur la machine. ``S1`` est
+    refusé (``err M140 6``) tant qu'une alarme bloquante est active ; ``S0`` est
+    toujours accepté.
+    """
+    return Command(SEWING_MOTOR_CODE, (("S", int(bool(on))),))
 
 
 def home(x: bool = True, y: bool = True, speed: int | None = None) -> Command:
@@ -345,8 +362,12 @@ class MachineStatus:
     moving_y: bool
     alarms: Alarm
     window_us: int
+    # Champ « ac » : relais du moteur de couture commandé en marche (état de la sortie
+    # PD2, pas une mesure de rotation). None : firmware sans relais (champ absent).
+    sewing_motor: bool | None = None
 
     FIELDS = ("t", "x", "y", "vx", "vy", "es", "win", "mode", "home", "mv", "al", "va")
+    OPTIONAL_FIELDS = ("ac",)
 
     @classmethod
     def from_reply(cls, reply: Reply) -> "MachineStatus":
@@ -371,6 +392,7 @@ class MachineStatus:
             moving_y=bool(v["mv"] & 2),
             alarms=Alarm(v["al"] & 0x0F),
             window_us=v["va"],
+            sewing_motor=bool(v["ac"]) if "ac" in v else None,
         )
 
     @property
@@ -385,6 +407,10 @@ class MachineStatus:
     def blocking_alarm(self) -> bool:
         return bool(self.alarms & BLOCKING_ALARMS)
 
+    @property
+    def sewing_relay_supported(self) -> bool:
+        return self.sewing_motor is not None
+
 
 def format_status(s: MachineStatus) -> str:
     """Ligne d'état telle que l'envoie le firmware v2 (utilisée par le simulateur)."""
@@ -394,6 +420,7 @@ def format_status(s: MachineStatus) -> str:
         f"ok M111 t={s.t_ms} x={s.x} y={s.y} vx={s.vx} vy={s.vy} es={s.endstops.to_bits()} "
         f"win={int(s.window_open)} mode={int(s.manual_mode)} home={home} mv={mv} "
         f"al={int(s.alarms)} va={s.window_us}"
+        + ("" if s.sewing_motor is None else f" ac={int(s.sewing_motor)}")
     )
 
 

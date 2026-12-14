@@ -69,11 +69,13 @@ class SewingWindowsTest(unittest.TestCase):
 
     def test_window_duration_at_600_rpm(self):
         self.sim.set_sewing_rpm(600)  # 100 ms par tour, fenêtre = 1/3 du tour
+        self.assertEqual(send(self.sim, "M140 S1"), "ok M140 S1")  # v2 : relais en marche
         self.clock.run(self.sim, 0.5, poll=0.01)
         self.assertAlmostEqual(status(self.sim).window_us, 33_333, delta=1500)
 
     def test_legacy_line_makes_one_stitch_per_window(self):
         self.sim.set_sewing_rpm(600)
+        send(self.sim, "M140 S1")
         send(self.sim, "X2621")  # 2621 unités = 2000 µpas/s = 25 mm/s à 80 µpas/mm
         self.clock.run(self.sim, 1.0, poll=0.01)  # 10 tours
         x_mm = status(self.sim).x / 80

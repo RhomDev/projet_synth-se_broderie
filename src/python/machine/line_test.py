@@ -132,7 +132,8 @@ class LineTest(QObject):
         self.motion.send(p.set_mode(manual=False))
         self.motion.send(p.LegacySpeeds(plan.vx_fw, plan.vy_fw))
         self.running_changed.emit(True)
-        self.progress.emit("Ligne armée : lancez la machine à coudre. Le cadre n'avance que fenêtre ouverte.")
+        self.progress.emit("Ligne armée : mettez le moteur de couture en marche. "
+                           "Le cadre n'avance que fenêtre ouverte.")
         return True
 
     def abort(self, reason: str) -> None:

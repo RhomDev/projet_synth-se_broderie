@@ -11,7 +11,7 @@ tags:
   - mks_base
   - arduino
   - cnc
-statut: termine
+statut: en_pause
 aliases:
   - Module variateur AC
   - Variateur AC
@@ -19,6 +19,9 @@ aliases:
 ---
 
 # Module Variateur AC (RobotDyn 1 Canal) : Étude et Intégration
+
+> [!warning] En pause depuis le 09/12/2026
+> Le variateur ne fonctionne pas encore sur le montage réel : l'étude est mise en pause et pourra être relancée. En attendant, la vitesse du moteur se règle **à la main** et la carte ne fait que l'allumer et l'éteindre par un **relais** (contact NO) commandé par **PD2 = D19**, commande série `M140` (voir `[[Protocole_Serie|Protocole Série]]`, § 3.7). Le sketch de test `src/arduino/pilotage_variateur/` est conservé tel quel. À la reprise : il utilise D2 (PE4, ZC) et D3 (PE5, MOC3021), qui sont les **fins de course X** du firmware v2.
 
 ## 1. Contexte et Problématique dans le Projet Broderie
 
