@@ -9,9 +9,9 @@
 //    rampes, déplacements comptés, prise d'origine).
 //
 //  Ajout : moteur de couture AC (variateur à triac « maison », voir schéma) :
-//  - passage à zéro du secteur (H11AA1) sur PD3 = INT3 = D18 ;
-//  - commande du MOC3021M sur PD2 = D19 ;
-//  - Timer 1 (0,5 µs) pour le retard d'amorçage ; Timer 2 reste réservé aux pas ;
+//  - passage à zéro du secteur (H11AA1) sur PD3 = INT3 = D18 (front descendant, sans pull-up interne) ;
+//  - commande du MOC3021M sur PC6 = D31 (active-low : 0 V = LED allumée, 5 V = LED éteinte) ;
+//  - Timer 1 en mode CTC (0,5 µs/tick) pour le retard d'amorçage ; Timer 2 reste réservé aux pas ;
 //  - commandes M140 (vitesse 0..100 %) et M141 (état) ;
 //  - M110, le chien de garde et la perte du secteur arrêtent le moteur.
 //
@@ -43,16 +43,16 @@
 #define WATCHDOG_MAX_MS     5000
 
 // Moteur de couture AC (variateur à contrôle de phase)
-#define MOT_ZC_BIT          PD3       // entrée passage à zéro = INT3 (D18)
-#define MOT_TRIAC_BIT       PD2       // sortie vers le MOC3021M (D19)
-#define MOT_TICKS_PAR_US    2UL       // Timer 1 : 16 MHz / 8 -> 0,5 µs par tick
-#define MOT_IMPULSION_US    300UL     // durée de l'impulsion de gâchette
-#define MOT_DELAI_MIN_US    1500UL    // délai à 100 % (>= demi-largeur de la fenêtre de zéro)
-#define MOT_DELAI_MAX_US    8500UL    // délai à 1 % (borné selon la demi-période mesurée)
-#define MOT_MARGE_FIN_US    500UL     // marge avant la fenêtre de zéro suivante
-#define MOT_DECALAGE_US     0L        // correction fine du retard des optocoupleurs (+ = plus tard)
-#define MOT_RAMPE_MS        20UL      // période de la rampe d'accélération
-#define MOT_RAMPE_PAS       1         // +/- 1 % par pas (50 %/s)
+#define MOT_ZC_BIT            PD3       // entrée passage à zéro = INT3 (D18), pull-down externe 10 kΩ
+#define MOT_TRIAC_BIT         PC6       // sortie vers le MOC3021M (D31, active-low)
+#define MOC_ON()              (PORTC &= ~(1 << MOT_TRIAC_BIT))  // PC6 = 0V (GND) -> LED allumée
+#define MOC_OFF()             (PORTC |=  (1 << MOT_TRIAC_BIT))  // PC6 = 5V       -> LED éteinte
+#define MOT_TICKS_PAR_US      2U        // Timer 1 : 16 MHz / 8 -> 0,5 µs par tick
+#define MOT_PULSE_WIDTH_TICKS (50U * MOT_TICKS_PAR_US)    // Impulsion gâchette de 50 µs
+#define MOT_MIN_DELAY_TICKS   (400U * MOT_TICKS_PAR_US)   // Retard minimal (400 µs -> ~100 %)
+#define MOT_MAX_DELAY_TICKS   (9400U * MOT_TICKS_PAR_US)  // Retard maximal (9400 µs -> ~0 %)
+#define MOT_RAMPE_MS          20UL      // période de la rampe d'accélération
+#define MOT_RAMPE_PAS         1         // +/- 1 % par pas (50 %/s)
 
 // Vitesses internes en Q15 : unités v1 × 32768 (±32768 × 32768 = ±2^30, tient dans un int32)
 #define Q15(u) ((int32_t)(u) << 15)
@@ -122,12 +122,12 @@ volatile uint8_t  tx_tete = 0, tx_queue = 0;
 volatile uint8_t  alarmes = 0;
 
 // Moteur de couture AC
-volatile uint16_t mot_t_rise       = 0;       // instant du dernier front montant (ticks Timer 1)
+volatile uint32_t mot_last_zc_us   = 0;       // instant du dernier front descendant (µs)
 volatile uint16_t mot_demi_periode = 20000;   // demi-période secteur mesurée (ticks), 10 ms par défaut
-volatile uint16_t mot_largeur      = 0;       // largeur de la fenêtre de zéro (ticks)
-volatile uint16_t mot_delai        = 0;       // délai d'amorçage après le zéro réel (ticks)
-volatile bool     mot_actif        = false;   // amorçage autorisé
-volatile uint16_t mot_compteur_zc  = 0;       // fronts montants comptés (détection du secteur)
+volatile uint16_t mot_delai_ticks  = 10000;   // retard d'amorçage (ticks Timer 1), 5000 µs par défaut
+volatile uint8_t  mot_actif        = 0;       // 0 = charge coupée, 1 = amorçage autorisé
+volatile uint8_t  mot_pulse_state  = 0;       // 0 = attente délai, 1 = impulsion en cours
+volatile uint16_t mot_compteur_zc  = 0;       // fronts descendants comptés (détection du secteur)
 static uint8_t    mot_cible        = 0;       // consigne M140, 0..100 %
 static uint8_t    mot_courante     = 0;       // vitesse après rampe, 0..100 %
 static bool       mot_secteur_ok   = false;
@@ -163,11 +163,11 @@ void setup() {
   // --- Fenêtre aiguille : PB2 (D51, SD_MOSI) et PB0 (D53, SD_SS) en entrée ---
   // Pas de pull-up interne : les TCST2300 ont leur 33 kΩ externe (voir la fiche capteur).
   DDRB &= ~((1 << PB2) | (1 << PB0));
-  DDRC |= 0x50;                       // PC4 (D33) et PC6 (D31) : voyants
+  DDRC |= (1 << PC4);                 // PC4 (D33) : voyant fenêtre aiguille (PC6 réservé au MOC3021M)
   last_PINB = PINB;
   PCICR |= (1 << PCIE0);
   PCMSK0 |= (1 << PCINT2) | (1 << PCINT0);
-  PORTC &= ~((1 << PC4) | (1 << PC6));
+  PORTC &= ~(1 << PC4);
 
   // --- Fins de course X : PE4 (D2, X max) et PE5 (D3, X min) ---
   DDRE &= ~0x30;
@@ -234,12 +234,10 @@ void loop() {
     tick_1khz = false;
     tache_1khz();
   }
-  // Voyants de la fenêtre aiguille (comme en v1)
+  // Voyant de la fenêtre aiguille sur PC4 uniquement (PC6 est réservé au MOC3021M)
   if (flag_autorisation_) {
     PORTC |= (1 << PC4);
-    PORTC &= ~(1 << PC6);
   } else {
-    PORTC |= (1 << PC6);
     PORTC &= ~(1 << PC4);
   }
 }
@@ -367,80 +365,81 @@ ISR(PCINT1_vect) { update_endstops_Y(); }
 
 // ------------------------------------------------ moteur de couture AC (variateur)
 
-// Passage à zéro du secteur : H11AA1 sur PD3 (INT3), tout changement de niveau.
-// PD3 est à 1 pendant une courte fenêtre centrée sur chaque passage à zéro
-// (100 fois par seconde en 50 Hz) et à 0 le reste du temps.
+// Passage à zéro du secteur : H11AA1 sur PD3 (INT3), front descendant (pull-down externe R4 = 10 kΩ).
 ISR(INT3_vect) {
-  uint16_t now = TCNT1;
+  MOC_OFF();
+  mot_pulse_state = 0;
+  mot_compteur_zc++;
 
-  if (PIND & (1 << MOT_ZC_BIT)) {
-    // Front montant : début de la fenêtre. L'écart entre deux fronts = demi-période.
-    uint16_t periode = now - mot_t_rise;
-    mot_t_rise = now;
-    if (periode > 12000 && periode < 28000) {               // 6 à 14 ms (50 ou 60 Hz)
-      mot_demi_periode = (uint16_t)(((uint32_t)mot_demi_periode * 3 + periode) >> 2);
-    }
-    mot_compteur_zc++;
-  } else {
-    // Front descendant : fin de la fenêtre.
-    uint16_t largeur = now - mot_t_rise;
-    if (largeur > 8000) largeur = 8000;                      // sécurité (4 ms max)
-    mot_largeur = largeur;
-
-    if (!mot_actif) return;
-
-    // Vrai zéro = milieu de la fenêtre = now - largeur/2.
-    // Amorçage voulu à zéro + délai  =>  attente depuis maintenant = délai - largeur/2.
-    int32_t attente = (int32_t)mot_delai - (int32_t)(largeur >> 1) - MOT_DECALAGE_US * 2L;
-    if (attente < 40) attente = 40;                          // au moins 20 µs (compare dans le futur)
-
-    OCR1A = now + (uint16_t)attente;
-    TIFR1 = (1 << OCF1A);                                    // efface un flag éventuellement en attente
-    TIMSK1 |= (1 << OCIE1A);
+  uint32_t now_us = micros();
+  uint32_t dt_us = now_us - mot_last_zc_us;
+  mot_last_zc_us = now_us;
+  if (dt_us > 6000UL && dt_us < 14000UL) {
+    mot_demi_periode = (uint16_t)(((uint32_t)mot_demi_periode * 3UL + dt_us * MOT_TICKS_PAR_US) >> 2);
   }
+
+  if (!mot_actif) {
+    TCCR1B &= ~((1 << CS12) | (1 << CS11) | (1 << CS10));
+    return;
+  }
+
+  TCNT1 = 0;
+  OCR1A = mot_delai_ticks;
+
+  TIFR1  |= (1 << OCF1A);
+  TIMSK1 |= (1 << OCIE1A);
+
+  TCCR1B = (1 << WGM12) | (1 << CS11); // Démarre Timer1 CTC (Prescaler = 8)
 }
 
-// Timer 1, compare A : instant d'amorçage -> début de l'impulsion de gâchette.
+// Timer 1, compare A : déclenchement puis coupure de l'impulsion sur PC6 (active-low).
 ISR(TIMER1_COMPA_vect) {
-  PORTD |= (1 << MOT_TRIAC_BIT);                             // LED du MOC3021M allumée
-  OCR1B = OCR1A + (uint16_t)(MOT_IMPULSION_US * MOT_TICKS_PAR_US);
-  TIFR1 = (1 << OCF1B);
-  TIMSK1 = (TIMSK1 & ~(1 << OCIE1A)) | (1 << OCIE1B);
-}
+  if (mot_pulse_state == 0) {
+    MOC_ON(); // Tire PC6 à GND
+    mot_pulse_state = 1;
 
-// Timer 1, compare B : fin de l'impulsion.
-ISR(TIMER1_COMPB_vect) {
-  PORTD &= ~(1 << MOT_TRIAC_BIT);                            // LED éteinte
-  TIMSK1 &= ~(1 << OCIE1B);
+    TCNT1 = 0;
+    OCR1A = MOT_PULSE_WIDTH_TICKS;
+  } else {
+    MOC_OFF(); // Relâche PC6 à 5V
+    mot_pulse_state = 0;
+
+    TCCR1B &= ~((1 << CS12) | (1 << CS11) | (1 << CS10));
+    TIMSK1 &= ~(1 << OCIE1A);
+  }
 }
 
 // ------------------------------------------- moteur de couture AC (fonctions)
 
 static void moteur_init() {
-  // PD2 en sortie à 0 ; PD3 en entrée avec pull-up (le H11AA1 est à collecteur ouvert).
-  PORTD &= ~(1 << MOT_TRIAC_BIT);
-  DDRD  |=  (1 << MOT_TRIAC_BIT);
-  DDRD  &= ~(1 << MOT_ZC_BIT);
-  PORTD |=  (1 << MOT_ZC_BIT);
+  // PC6 à HIGH avant passage en sortie (évite tout déclenchement au démarrage)
+  MOC_OFF();
+  DDRC |= (1 << DDC6);
 
-  // Timer 1 : mode normal, prescaler 8 (le cœur Arduino l'a configuré en PWM : on reprend la main).
-  TCCR1A = 0;
-  TCCR1B = (1 << CS11);
-  TCNT1 = 0;
-  TIMSK1 = 0;
+  // PD3 (INT3) en entrée sans pull-up interne (pull-down externe R4 = 10 kΩ)
+  DDRD  &= ~(1 << DDD3);
+  PORTD &= ~(1 << PORTD3);
 
-  // INT3 sur tout changement de niveau (ISC31:ISC30 = 01)
-  EICRA = (EICRA & ~((1 << ISC31) | (1 << ISC30))) | (1 << ISC30);
-  EIFR = (1 << INTF3);
+  // INT3 sur front descendant (FALLING : ISC31 = 1, ISC30 = 0)
+  EICRA = (EICRA & ~(1 << ISC30)) | (1 << ISC31);
+  EIFR  |= (1 << INTF3);
   EIMSK |= (1 << INT3);
+
+  // Timer 1 en mode CTC (arrêté tant que mot_actif == 0)
+  TCCR1A = 0;
+  TCCR1B = (1 << WGM12);
+  TCNT1  = 0;
+  TIMSK1 &= ~(1 << OCIE1A);
 }
 
 // Coupe la sortie triac tout de suite (la consigne n'est pas modifiée).
 static void moteur_coupe_sortie() {
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-    mot_actif = false;
-    TIMSK1 &= ~((1 << OCIE1A) | (1 << OCIE1B));
-    PORTD &= ~(1 << MOT_TRIAC_BIT);
+    mot_actif = 0;
+    mot_pulse_state = 0;
+    TCCR1B &= ~((1 << CS12) | (1 << CS11) | (1 << CS10));
+    TIMSK1 &= ~(1 << OCIE1A);
+    MOC_OFF();
   }
 }
 
@@ -455,19 +454,12 @@ static bool moteur_en_marche() {
   return mot_cible > 0 || mot_courante > 0;
 }
 
-// Délai d'amorçage (µs après le zéro) pour une vitesse de 1 à 100 %, linéaire en délai.
-static uint32_t moteur_delai_us(uint8_t pct) {
-  uint16_t demi_tick, larg_tick;
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { demi_tick = mot_demi_periode; larg_tick = mot_largeur; }
-  uint32_t demi_us = demi_tick / MOT_TICKS_PAR_US;
-  uint32_t larg_us = larg_tick / MOT_TICKS_PAR_US;
-
-  // Il faut amorcer avant le début de la fenêtre de zéro suivante.
-  uint32_t delai_max = demi_us - larg_us / 2 - MOT_MARGE_FIN_US;
-  if (delai_max > MOT_DELAI_MAX_US) delai_max = MOT_DELAI_MAX_US;
-  if (delai_max < MOT_DELAI_MIN_US + 100) delai_max = MOT_DELAI_MIN_US + 100;
-
-  return delai_max - (delai_max - MOT_DELAI_MIN_US) * (uint32_t)(pct - 1) / 99UL;
+// Retard d'amorçage en ticks Timer 1 (0,5 µs) pour une vitesse de 1 à 100 %.
+static uint16_t moteur_delai_ticks(uint8_t pct) {
+  if (pct == 0) return 0;
+  if (pct > 100) pct = 100;
+  uint32_t span = (uint32_t)(MOT_MAX_DELAY_TICKS - MOT_MIN_DELAY_TICKS);
+  return MOT_MAX_DELAY_TICKS - (uint16_t)((span * pct) / 100U);
 }
 
 static void moteur_appliquer(uint8_t pct) {
@@ -475,8 +467,11 @@ static void moteur_appliquer(uint8_t pct) {
     moteur_coupe_sortie();
     return;
   }
-  uint16_t ticks = (uint16_t)(moteur_delai_us(pct) * MOT_TICKS_PAR_US);
-  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { mot_delai = ticks; mot_actif = true; }
+  uint16_t ticks = moteur_delai_ticks(pct);
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    mot_delai_ticks = ticks;
+    mot_actif = 1;
+  }
 }
 
 // Appelée depuis la tâche à 1 kHz : surveillance du secteur (100 ms) et rampe (20 ms).
@@ -890,6 +885,7 @@ static void executer(uint16_t code) {
       tx_champ("mv", (axe[0].mode != MODE_IDLE ? 1 : 0) | (axe[1].mode != MODE_IDLE ? 2 : 0));
       tx_champ("al", alarmes);
       tx_str(" va="); tx_u32(va);
+      tx_champ("ac", moteur_en_marche() ? 1 : 0);
       tx_put('\n');
       return;
     }
@@ -1029,8 +1025,10 @@ static void executer(uint16_t code) {
       if (PV('S') > 0) {
         if (alarmes & AL_BLOCKING) { repondre_err(140, ERR_ALARM); return; }
         if (!mot_secteur_ok) { repondre_err(140, ERR_NO_MAINS); return; }
+        mot_cible = (uint8_t)PV('S');
+      } else {
+        moteur_arret();
       }
-      mot_cible = (uint8_t)PV('S');
       repondre_debut(140);
       tx_param('S', mot_cible);
       tx_put('\n');
@@ -1038,15 +1036,15 @@ static void executer(uint16_t code) {
     }
 
     case 141: {                                   // état du moteur de couture
-      uint16_t demi, larg;
-      ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { demi = mot_demi_periode; larg = mot_largeur; }
+      uint16_t demi;
+      ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { demi = mot_demi_periode; }
       repondre_debut(141);
       tx_champ("sc", mot_cible);                  // consigne (%)
       tx_champ("sv", mot_courante);               // vitesse après rampe (%)
       tx_champ("sec", mot_secteur_ok ? 1 : 0);    // passages à zéro détectés
       tx_champ("f10", mot_secteur_ok ? (int32_t)(10000000UL / demi) : 0);   // fréquence ×10 (Hz)
-      tx_champ("dl", mot_courante ? (int32_t)moteur_delai_us(mot_courante) : 0);   // délai (µs)
-      tx_champ("w", larg / MOT_TICKS_PAR_US);     // largeur de la fenêtre de zéro (µs)
+      tx_champ("dl", mot_courante ? (int32_t)(moteur_delai_ticks(mot_courante) / MOT_TICKS_PAR_US) : 0);   // délai (µs)
+      tx_champ("w", 0);
       tx_put('\n');
       return;
     }

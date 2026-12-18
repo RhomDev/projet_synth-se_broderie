@@ -26,7 +26,8 @@ LINE_MAX = 64
 INT32_MIN, INT32_MAX = -(2**31), 2**31 - 1
 
 MOTION_CODES = frozenset({120, 122, 123, 130})
-SEWING_MOTOR_CODE = 140  # relais du moteur de couture (marche/arrêt, vitesse réglée à la main)
+SEWING_MOTOR_CODE = 140  # moteur de couture (relais S0/S1 ou variateur AC S0..100 %)
+SEWING_STATUS_CODE = 141  # état du variateur AC (M141)
 
 
 class ProtocolError(Exception):
@@ -61,6 +62,7 @@ class ErrorCode(IntEnum):
     MANUAL_MODE_ONLY = 5
     ALARM_ACTIVE = 6
     MALFORMED_LINE = 7
+    NO_MAINS = 8
 
 
 ERROR_TEXT = {
@@ -71,6 +73,7 @@ ERROR_TEXT = {
     ErrorCode.MANUAL_MODE_ONLY: "commande réservée au mode manuel",
     ErrorCode.ALARM_ACTIVE: "alarme bloquante active (acquitter)",
     ErrorCode.MALFORMED_LINE: "ligne trop longue ou mal formée",
+    ErrorCode.NO_MAINS: "secteur absent (aucun passage à zéro détecté)",
 }
 
 
@@ -80,6 +83,7 @@ class Alarm(IntFlag):
     RX_ERROR = 2  # bloquant
     LIMIT_X = 4  # information : fin de course X touchée pendant un mouvement
     LIMIT_Y = 8  # information : fin de course Y touchée pendant un mouvement
+    MOTOR_NO_MAINS = 16  # information : moteur de couture coupé (secteur perdu)
 
 
 BLOCKING_ALARMS = Alarm.WATCHDOG | Alarm.RX_ERROR
@@ -89,6 +93,7 @@ ALARM_TEXT = {
     Alarm.RX_ERROR: "erreur de réception série",
     Alarm.LIMIT_X: "fin de course X touchée pendant un mouvement",
     Alarm.LIMIT_Y: "fin de course Y touchée pendant un mouvement",
+    Alarm.MOTOR_NO_MAINS: "moteur de couture coupé : secteur perdu",
 }
 
 # ------------------------------------------------------------------------- v1
@@ -272,14 +277,25 @@ def move_absolute(x: int | None = None, y: int | None = None) -> Command:
     return Command(123, _axis_params(x, y, INT32_MIN, INT32_MAX, "position"))
 
 
-def set_sewing_motor(on: bool) -> Command:
-    """M140 : moteur de couture en marche (S1) ou arrêté (S0) par le relais de PD2 (D19).
+def set_sewing_motor(speed: int | bool) -> Command:
+    """M140 : moteur de couture — arrêt (S0) ou vitesse en % (S1..S100, ou S1 sur relais).
 
-    Pas de consigne de vitesse : elle se règle à la main sur la machine. ``S1`` est
-    refusé (``err M140 6``) tant qu'une alarme bloquante est active ; ``S0`` est
-    toujours accepté.
+    Si un booléen est passé (compatibilité relais/G-code), ``True`` envoie ``S1`` et
+    ``False`` envoie ``S0``. Un entier entre 0 et 100 pilote le variateur AC.
+    Refusé en marche si une alarme bloquante est active (``err M140 6``) ou si le
+    secteur est absent (``err M140 8``). ``S0`` est toujours accepté.
     """
-    return Command(SEWING_MOTOR_CODE, (("S", int(bool(on))),))
+    if isinstance(speed, bool):
+        val = 1 if speed else 0
+    else:
+        _check_range("vitesse moteur (%)", speed, 0, 100)
+        val = int(speed)
+    return Command(SEWING_MOTOR_CODE, (("S", val),))
+
+
+def read_sewing_status() -> Command:
+    """M141 : état détaillé du variateur AC (consigne, rampe, secteur, délai)."""
+    return Command(SEWING_STATUS_CODE)
 
 
 def home(x: bool = True, y: bool = True, speed: int | None = None) -> Command:
@@ -312,7 +328,7 @@ class Reply:
 
 
 _TOKEN_LETTER = re.compile(r"^([A-Z])(-?\d+)$")
-_TOKEN_FIELD = re.compile(r"^([a-z]+)=(-?\d+)$")
+_TOKEN_FIELD = re.compile(r"^([a-z][a-z0-9_]*)=(-?\d+)$")
 _COMMAND = re.compile(r"^M(\d+)$")
 
 
@@ -390,7 +406,7 @@ class MachineStatus:
             homed_y=bool(v["home"] & 2),
             moving_x=bool(v["mv"] & 1),
             moving_y=bool(v["mv"] & 2),
-            alarms=Alarm(v["al"] & 0x0F),
+            alarms=Alarm(v["al"] & 0x1F),
             window_us=v["va"],
             sewing_motor=bool(v["ac"]) if "ac" in v else None,
         )
@@ -410,6 +426,37 @@ class MachineStatus:
     @property
     def sewing_relay_supported(self) -> bool:
         return self.sewing_motor is not None
+
+
+@dataclass(frozen=True)
+class SewingStatus:
+    """Contenu de la réponse ``M141`` du variateur AC."""
+
+    target_pct: int      # sc : consigne (0..100 %)
+    current_pct: int     # sv : vitesse après rampe (0..100 %)
+    mains_ok: bool       # sec : passages à zéro détectés
+    freq_hz: float       # f10 / 10 : fréquence secteur (Hz)
+    delay_us: int        # dl : retard d'amorçage (µs)
+    window_us: int       # w : largeur de fenêtre ZC (µs)
+
+    FIELDS = ("sc", "sv", "sec", "f10", "dl", "w")
+
+    @classmethod
+    def from_reply(cls, reply: Reply) -> "SewingStatus":
+        if not reply.ok or reply.code != SEWING_STATUS_CODE:
+            raise ProtocolError(f"réponse M141 attendue : {reply.raw!r}")
+        missing = [f for f in cls.FIELDS if f not in reply.values]
+        if missing:
+            raise ProtocolError(f"champs M141 manquants {missing} dans {reply.raw!r}")
+        v = reply.values
+        return cls(
+            target_pct=v["sc"],
+            current_pct=v["sv"],
+            mains_ok=bool(v["sec"]),
+            freq_hz=v["f10"] / 10.0,
+            delay_us=v["dl"],
+            window_us=v["w"],
+        )
 
 
 def format_status(s: MachineStatus) -> str:

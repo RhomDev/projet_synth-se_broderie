@@ -7,10 +7,10 @@ Langue : tout est en français (commentaires, docstrings, messages de l'interfac
 ## Organisation
 
 - `src/python/communication/` : `protocol.py` (trames, sans entrée-sortie), `link.py` (thread de liaison, une seule requête en vol), `simulator.py` (carte simulée), `serial_transport.py`, `ports.py`. `serial_bridge.py` est un ancien module, non utilisé.
-- `src/python/machine/` : `state.py` (état déduit de la liaison), `safety.py` (règles pures), `motion.py` (intentions de mouvement), `sewing_motor.py` (moteur de couture 230 V), `line_test.py` (ligne de test), `config.py` et `units.py`.
-- `src/python/ui/` : fenêtre principale et panneaux. `src/python/main.py` lance l'application (`--simulation` pour la machine simulée).
+- `src/python/machine/` : `state.py` (état déduit de la liaison), `safety.py` (règles pures), `motion.py` (intentions de mouvement et moteur de couture 230 V), `gcode.py` (lecteur et validateur G-code), `gcode_runner.py` (exécuteur ligne par ligne), `line_test.py` (ligne de test), `config.py` et `units.py`.
+- `src/python/ui/` : fenêtre principale (`main_window.py`) et panneaux (`plate_view.py`, `gcode_panel.py`, `jog_panel.py`, `sewing_panel.py`, `line_panel.py`, `sensors_panel.py`, `settings_dialog.py`, `log_panel.py`). `src/python/main.py` lance l'application (`--simulation` pour la machine simulée).
 - `src/python/tests/` : tests `unittest` (pas de pytest requis).
-- `src/arduino/controle_moteur_v2/` : firmware v2. `docs/05_Logiciel_et_Firmware/Protocole_Serie.md` est la référence du protocole.
+- `src/arduino/controle_moteur_v2_1/` (firmware v2 + variateur AC) et `src/arduino/controle_moteur_v2/` (firmware v2 + relais). `docs/05_Logiciel_et_Firmware/Protocole_Serie.md` est la référence du protocole.
 - `reports/journal/` : journal de bord du projet, un fichier par jour.
 
 `docs/05_Logiciel_et_Firmware/Architecture_Logicielle.md` est en partie périmé (il parle de 115 200 bauds et d'accusés `OK`/`BUFFER_FREE` ; la liaison réelle est à 1 000 000 bauds avec des réponses `ok M<code>` / `err M<code> <n>`). Fais confiance au code et au protocole.

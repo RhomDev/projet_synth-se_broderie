@@ -1,6 +1,6 @@
 ---
 titre: 🧵 Tableau de Bord — Projet Brodeuse Numérique CNC
-date: 2026-10-01
+date: 2026-12-16
 projet: Module Broderie
 tags:
   - dashboard
@@ -18,7 +18,7 @@ aliases:
 # 🧵 Tableau de Bord — Brodeuse Numérique CNC
 
 > [!NOTE]
-> **Projet de Synthèse :** Rétrofit et automatisation d'une machine à coudre conventionnelle en brodeuse numérique 2 axes ($X/Y$) pilotée par G-code, synchronisée sur la cinématique de l'aiguille.
+> **Projet de Synthèse :** Rétrofit et automatisation d'une machine à coudre conventionnelle (**Janome Facility 21**) en brodeuse numérique 2 axes ($X/Y$) pilotée par G-code, synchronisée sur la cinématique de l'aiguille.
 
 ---
 
@@ -35,64 +35,53 @@ aliases:
 ```
 
 ### 📋 1. Gestion de Projet & Spécifications
-<<<<<<< HEAD
-* `[[Cahier_des_Charges|🎯 Cahier des Charges & Objectifs]]` — Spécifications issues du sujet initial, missions et jalons.
-* `[[Suivi_des_Taches|📋 Feuille de Route & Suivi des Tâches]]` — Checklist active, priorités du moment et tâches futures.
-* `[[BOM_Liste_des_Besoins|🛒 Nomenclature des Besoins (BOM)]]` — Devis et liste des composants à commander (~77 €).
-* `[[Structure_Taches_Gantt|📊 Décomposition des Tâches WBS (Gantt)]]` — Liste structurée des tâches faites et à faire avec dépendances.
-* `[[Planning_Gantt.gan|📅 Fichier GanttProject]]` — Fichier XML natif GanttProject (deadline 28/01/2027).
-* `[[Tutoriel_Machine_a_Coudre|🧵 Tutoriel Vidéo Janome Facility 21]]` — Guide d'enfilage et de fonctionnement machine.
-=======
-* [[Cahier_des_Charges|🎯 Cahier des Charges & Objectifs]]` — Spécifications issues du sujet initial, missions et jalons.
-* [[Suivi_des_Taches|📋 Feuille de Route & Suivi des Tâches]]` — Checklist active, priorités du moment et tâches futures.
-* [[Planning_Gantt.gan|📊 Diagramme de Gantt (GanttProject)]]` — Calendrier prévisionnel des lots de travail.
->>>>>>> ce25f4e (Fix: résolution conflit workspace.json)
+* [[Cahier_des_Charges|🎯 Cahier des Charges & Objectifs]] — Spécifications issues du sujet initial, missions et jalons.
+* [[Suivi_des_Taches|📋 Feuille de Route & Suivi des Tâches]] — Checklist active, avancement par phase et tâches restantes.
+* [[Repartition_Taches_Par_Personne|👥 Répartition des Tâches par Personne]] — Attribution des rôles et sous-systèmes.
+* [[BOM_Liste_des_Besoins|🛒 Nomenclature des Besoins (BOM)]] — Devis et liste des composants.
+* [[Structure_Taches_Gantt|📊 Décomposition des Tâches WBS (Gantt)]] — Liste structurée des tâches avec dépendances.
+* [[Planning_Gantt.gan|📅 Fichier GanttProject]] — Calendrier prévisionnel (soutenance le 28/01/2027).
+* [[Tutoriel_Machine_a_Coudre|🧵 Tutoriel Janome Facility 21]] — Guide d'enfilage et de fonctionnement machine.
 
 ### ⚡ 2. Électronique & Puissance
-* [[Carte_MKS_Base_V1_4|🧠 Carte MKS Base V1.4]]` — Cerveau de commande (ATmega2560), drivers A4982, entrées capteurs.
-* [[Module_Variateur_AC|🔌 Module Variateur AC (RobotDyn)]]` — Découpe de phase par TRIAC pour régulation moteur 230V.
-* [[Configuration_PWM_Arduino|⏱️ Configuration Fast PWM (25 kHz)]]` — Calcul des registres Timer 1 sur microcontrôleur.
+* [[Carte_MKS_Base_V1_4|🧠 Carte MKS Base V1.4]] — Carte mère (ATmega2560), drivers A4982, brochage complet.
+* [[Module_Variateur_AC|🔌 Module Variateur AC (TRIAC / H11AA1 / MOC3021M)]] — Découpe de phase pour régulation moteur 230 V et mode relais.
+* [[Acceleration_Max_Moteur_17HS4401|📈 Accélération Max Moteur 17HS4401]] — Modèle dynamique, vitesse du coude et dimensionnement des profils.
+* [[Configuration_PWM_Arduino|⏱️ Configuration Fast PWM (25 kHz)]] — Étude des registres Timer 1 sur ATmega2560.
 
 ### 👁️ 3. Capteurs & Synchronisation Aiguille
-<<<<<<< HEAD
-* `[[Note_Decision_Capteur_Fourche_H21A1|📌 Note de Décision : Abandon Fourche H21A1 & Choix Fin de Course + Encodeur]]` — Justification du passage au contact sec pour le homing et à l'encodeur SEN0230.
-* `[[Capteur_Fin_de_Course_Aiguille|🛑 Capteur Fin de Course Aiguille (Point Mort Haut & Homing)]]` — Détection binaire du PMH et prise d'origine machine.
-* `[[Encodeur_Rotatif_SEN0230|🔄 Encodeur Rotatif SEN0230]]` — Suivi cinématique et mesure de vitesse de rotation (GoTronic).
-* `[[Fourche_Optique_H21A1|⚠️ Fourche Optique H21A1 (Archivée)]]` — Étude initiale et raisons de son abandon.
-* `[[Conditionnement_AOP_H21A1|🛠️ Conditionnement AOP LM393 (Archivé)]]` — Conception du module comparateur (obsolète suite à l'abandon du H21A1).
-* `[[comparateur-aop-choix|🔬 Choix de l'AOP Comparateur (Archivé)]]` — Comparatif LM318/TL081 vs LM393.
+* [[Capteur_Optique_TCST2300|👁️ Capteurs Optiques TCST2300]] — Détection de fenêtre aiguille (D51 / D53) et calcul des résistances de tirage.
+* [[Capteur_Fin_de_Course_Aiguille|🛑 Capteur Fin de Course Aiguille (PMH & Homing)]] — Étude du point mort haut.
+* [[Note_Decision_Capteur_Fourche_H21A1|📌 Note de Décision : Abandon Fourche H21A1]] — Historique des choix capteurs.
+* [[Fourche_Optique_H21A1|⚠️ Fourche Optique H21A1 (Archivée)]] — Étude initiale et raisons de son abandon.
+* [[Conditionnement_AOP_H21A1|🛠️ Conditionnement AOP LM393 (Archivé)]] — Carte comparatrice (obsolète).
+* [[comparateur-aop-choix|🔬 Choix de l'AOP Comparateur (Archivé)]] — Comparatif LM318/TL081 vs LM393.
+* [[Encodeur_Rotatif_SEN0230|⚠️ Encodeur Rotatif SEN0230 (Abandonné)]] — Étude initiale abandonnée au profit du double capteur optique.
 
 ### ⚙️ 4. Mécanique & Cinématique
-* `[[Plateau_XY_et_Mecanique|📐 Plateau XY, Redesign & Butées de Fin de Course]]` — Cadre de broderie, redesign du plateau de travail, courroies GT2 et butées X/Y.
+* [[Plateau_XY_et_Mecanique|📐 Plateau XY, Cinématique & Pièces CAO]] — Cadre de broderie, courroies GT2, résolution ($12{,}5\ \mu\text{m}$) et fichiers `.prt`.
 
 ### 💻 5. Logiciel & Firmware
-* `[[Architecture_Logicielle|💻 Architecture Logicielle & Pipeline Numérique]]` — Chaîne Python (vectorisation/G-code) + Cœur temps réel Arduino.
-* **Firmware Arduino :** Routine de homing aiguille, lecture de l'encodeur SEN0230 et contrôle du variateur AC.
-* **Communication :** [[serial_bridge.py]].
+* [[Architecture_Logicielle|💻 Architecture Logicielle & Pipeline Numérique]] — Vue d'ensemble du flux de données PC ↔ carte.
+* [[Protocole_Serie|🔌 Protocole Série PC ↔ MKS Base]] — Spécification complète v1 et v2 (`M100`–`M141`, 1 000 000 bauds).
+* [[Firmware_Arduino|⚙️ Firmware Arduino (ATmega2560 / MKS Base)]] — Timer 2 (25 kHz), tâche 1 kHz, variateur AC Timer 1 (`controle_moteur_v2_1`) et mode relais (`controle_moteur_v2`).
+* [[Application_Python_IHM|🖥️ Application Hôte Python & IHM PySide6]] — Couches `communication/`, `machine/`, `ui/`, `algorithms/` et sécurité.
+* [[Module_Gcode|📄 Module G-code (Analyse & Exécution)]] — Parseur `gcode.py`, exécuteur `GcodeRunner` et panneau `gcode_panel.py`.
 
 ### 📅 6. Journaux de Bord Quotidiens
-* `[[journal_de_bord_aujourdhui|📅 Journal du 02 Novembre 2026 (Aujourd'hui)]]` — Essais manuels réussis (points & carré), abandon de la fourche, choix du fin de course + encodeur SEN0230, liste des besoins et variateur AC.
-* `[[2026-10-23|📅 Journal du 23 Octobre 2026]]` — Étude des AOP et dimensionnement poulie encodeur.
-* `[[2026-10-01|📅 Journal du 01 Octobre 2026]]` — Restructuration complète de l'architecture projet & déploiement Obsidian.
-* `[[2026-09-30|📅 Journal du 30 Septembre 2026]]` — Conception PCB comparateur AOP & étude du variateur AC RobotDyn.
-* `[[2026-09-29|📅 Journal du 29 Septembre 2026]]` — Étude capteur H21A1, carte MKS Base et initialisation Gantt.
-=======
-* [[Fourche_Optique_H21A1|🔍 Capteur Optique H21A1]]` — Détection de position haute aiguille & analyse des temps de réponse.
-* [[Conditionnement_AOP_H21A1|🛠️ Conditionnement AOP (Comparateur LM741)]]` — Carte d'adaptation d'impédance & PCB KiCad.
-
-### ⚙️ 4. Mécanique & Cinématique
-* [[Plateau_XY_et_Mecanique|📐 Plateau XY & Cinématique]]` — Cadre de broderie, courroies GT2, calcul de résolution et fenêtre temporelle de déplacement hors tissu.
-
-### 💻 5. Logiciel & Firmware
-* [[Architecture_Logicielle|💻 Architecture Logicielle & Pipeline Numérique]]` — Chaîne Python (vectorisation/G-code) + Cœur temps réel Arduino.
-* **Firmware Arduino :** [[test_H21A1.ino]] (test interruption INT2).
-* **Communication :** [[serial_bridge.py]].
-
-### 📅 6. Journaux de Bord Quotidiens
-* [[2026-10-01|📅 Journal du 01 Octobre 2026]]` — Restructuration complète de l'architecture projet & déploiement Obsidian.
-* [[2026-09-30|📅 Journal du 30 Septembre 2026]]` — Conception PCB comparateur AOP & étude du variateur AC RobotDyn.
-* [[2026-09-29|📅 Journal du 29 Septembre 2026]]` — Étude capteur H21A1, carte MKS Base et initialisation Gantt.
->>>>>>> ce25f4e (Fix: résolution conflit workspace.json)
+* [[2026-12-16|📅 Journal du 15–16 Décembre 2026]] — Exports PCB, firmware v2.1, module G-code Python & mise à jour documentation.
+* [[2026-12-14|📅 Journal du 14 Décembre 2026]] — PCB variateur AC, tests `H11AA1`/`MOC3021M` ATmega2560, panneau couture Python.
+* [[2026-12-09|📅 Journal du 09 Décembre 2026]] — Schéma pédale machine, spécification relais `M140`.
+* [[2026-12-03|📅 Journal du 03 Décembre 2026]] — Capture oscilloscope `H11AA1` et essais variateur.
+* [[2026-11-26|📅 Journal du 26 Novembre 2026]] — Conception CAO du boîtier variateur AC.
+* [[2026-11-19|📅 Journal du 19 Novembre 2026]] — Création `controle_moteur_v2_1.ino` et packaging PyInstaller.
+* [[2026-11-12|📅 Journal du 12 Novembre 2026]] — Modèle moteur 17HS4401, `motion_model.py`, double capteur optique.
+* [[2026-11-05|📅 Journal du 05 Novembre 2026]] — Passage au double capteur optique et abandon de l'encodeur.
+* [[2026-11-02|📅 Journal du 02 Novembre 2026]] — Essais manuels et pivot capteurs.
+* [[2026-10-23|📅 Journal du 23 Octobre 2026]] — Étude des AOP et dimensionnement.
+* [[2026-10-01|📅 Journal du 01 Octobre 2026]] — Restructuration du dépôt & déploiement Obsidian.
+* [[2026-09-30|📅 Journal du 30 Septembre 2026]] — Conception PCB & étude variateur AC.
+* [[2026-09-29|📅 Journal du 29 Septembre 2026]] — Étude initiale MKS Base et capteur.
 
 ---
 
@@ -100,38 +89,30 @@ aliases:
 
 ```mermaid
 flowchart TD
-    subgraph PC["🖥️ Ordinateur Hôte"]
-        Motif["Motif Graphique<br>(SVG / DST / PES)"] --> Traitement["Générateur G-code<br>Python (`src/python/`)"]
-        Traitement --> Streamer["Streamer Série USB<br>`serial_bridge.py`"]
+    subgraph PC["🖥️ Ordinateur Hôte (Python / PySide6)"]
+        Gcode["Fichier G-code<br>(.gcode / .nc / .txt)"] --> Runner["GcodeRunner & MotionController<br>`src/python/machine/`"]
+        Runner --> Link["Liaison Série (1 000 000 bauds)<br>`communication/link.py`"]
     end
 
     subgraph MKS["🧠 Carte MKS Base V1.4 (ATmega2560)"]
-        USB["Liaison Série USB<br>115200 bauds"] --> Parser["Interpréteur G-code<br>& Synchronisation"]
-        Parser --> ControlStep["Contrôle Moteurs Pas-à-Pas<br>(Drivers A4982)"]
-        Parser --> ControlAC["Commande Découpe de Phase<br>(Pulse Gate PSM)"]
-        ZeroCross["Détection Zéro (ZC)<br>Interruption 100 Hz"] --> ControlAC
-        EndstopAig["Entrée Fin de Course PMH<br>(Homing & Sécurité Aiguille)"] --> Parser
-        EncoderIn["Entrées Encodeur SEN0230<br>(Vitesse & Position Angulaire)"] --> Parser
-        EndstopsXY["Entrées Fins de Course X/Y<br>(Homing Plateau)"] --> Parser
+        USB["UART0 USB<br>Protocole v1 / v2"] --> Parser["Interpréteur & Tâche 1 kHz<br>`controle_moteur_v2_1.ino`"]
+        Parser --> ControlStep["Génération Pas (Timer 2, 25 kHz)<br>Drivers A4982 (X / Y)"]
+        Parser --> ControlAC["Découpe de Phase (Timer 1)<br>Sortie MOC3021M (PC6 / D31)"]
+        ZeroCross["Détection Zéro Secteur (H11AA1)<br>PD3 / INT3 / D18"] --> ControlAC
+        OptoAig["Capteurs Optiques TCST2300<br>D51 / D53 (Fenêtre Aiguille)"] --> Parser
+        EndstopsXY["Fins de Course X / Y<br>(X_min, X_max, Y_min, Y_max)"] --> Parser
     end
 
     subgraph Hardware["⚙️ Machine & Actionneurs"]
-        ControlStep --> MotXY["Moteurs NEMA 17<br>Axes X & Y Plateau"]
-        ControlAC --> Dimmer["Module Variateur AC<br>(RobotDyn TRIAC)"]
-        Dimmer --> MotCouture["Moteur 230V AC<br>Entraînement Machine"]
+        ControlStep --> MotXY["Moteurs NEMA 17 (17HS4401)<br>Axes X & Y Plateau GT2"]
+        ControlAC --> Dimmer["Carte Variateur AC<br>(H11AA1 + MOC3021M + TRIAC)"]
+        Dimmer --> MotCouture["Moteur 230V AC<br>Janome Facility 21"]
         MotCouture --> Mecanisme["Cinématique Aiguille<br>& Canette"]
-        Mecanisme --> EndstopSwitch["Fin de Course Mécanique<br>(Point Mort Haut Came)"]
-        EndstopSwitch --> EndstopAig
-        MotCouture --> EncoderDevice["Encodeur SEN0230<br>(Poulie sur courroie)"]
-        EncoderDevice --> EncoderIn
-        MotXY --> PlateauLimit["Butées Mécaniques<br>(Fins de course X & Y)"]
-        PlateauLimit --> EndstopsXY
+        Mecanisme --> OptoAig
+        MotXY --> EndstopsXY
     end
 
-    Streamer <== USB ==> USB
-```
-
-    Streamer <== USB ==> USB
+    Link <== USB ==> USB
 ```
 
 ---
@@ -143,13 +124,11 @@ flowchart TD
 ---
 
 ## 📚 Bibliothèque de Datasheets & Schémas PDF
-* 📄 [[capteur_position_H21A1.pdf|Datasheet Fourche Optique H21A1]]
-* 📄 [[Module_Variateur_AC_RobotDyn.pdf|Documentation Variateur AC RobotDyn]]
-* 📄 [[MKS_BASE_PINS.pdf|Brochage Connecteurs MKS Base V1.4]]
-* 📄 [[MKS_BASE_V1_4_Schematic_Alimentation_P1.pdf|Schéma MKS Base - Alimentation]]
-* 📄 [[MKS_BASE_V1_4_Schematic_MOSFETs_P2.pdf|Schéma MKS Base - MOSFETs]]
-* 📄 [[MKS_BASE_V1_4_Schematic_Drivers_P3.pdf|Schéma MKS Base - Drivers Pas-à-Pas]]
-* 📄 [[ATMEGA640.PDF|Datasheet Microcontrôleur ATmega2560 / 640]]
+* 📄 `docs/datasheets/fiche technique - janome facility 21.pdf`
+* 📄 `docs/datasheets/moteur_step/17HS4401.pdf`
+* 📄 `docs/datasheets/H11AA1.PDF` / `PC814.PDF` / `BTA16B.PDF`
+* 📄 `docs/datasheets/carte_arduino/` (Schémas MKS Base V1.4, brochage, ATmega2560)
+* 📄 `docs/datasheets/variateurAC/` (Documentation variateur AC)
 
 ---
 

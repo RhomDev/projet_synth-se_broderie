@@ -26,12 +26,14 @@ from communication.protocol import ALARM_TEXT, BLOCKING_ALARMS
 from communication.serial_transport import SerialTransport
 from communication.simulator import SimulatedMachine
 from machine.config import AppConfig, save_config
+from machine.gcode_runner import GcodeRunner
 from machine.line_test import LineTest
 from machine.motion import MotionController
 from machine.safety import can_home, can_move, can_start_sewing, check_target, speed_cap
 from machine.state import MachineModel, MachineState
 
 from . import theme
+from .gcode_panel import GcodePanel
 from .jog_panel import JogPanel
 from .line_panel import LinePanel
 from .log_panel import LogPanel
@@ -56,6 +58,7 @@ class MainWindow(QMainWindow):
         self.model = MachineModel(config.link.stale_after_s, self)
         self.controller = MotionController(self.model, config, self)
         self.line_test = LineTest(self.controller, self.model, self)
+        self.gcode_runner = GcodeRunner(self.controller, self.model, self)
         self.link: MachineLink | None = None
         self.sim: SimulatedMachine | None = None
 
@@ -120,11 +123,13 @@ class MainWindow(QMainWindow):
         sl.setSpacing(10)
         self.jog = JogPanel(self.config.manual.increments_mm)
         self.line_panel = LinePanel(self.config)
+        self.gcode_panel = GcodePanel()
         self.sewing = SewingPanel()
         self.sensors = SensorsPanel()
         self.tabs = QTabWidget()
         self.tabs.addTab(self.jog, "Pilotage manuel")
         self.tabs.addTab(self.line_panel, "Ligne de test")
+        self.tabs.addTab(self.gcode_panel, "Fichier G-code")
         sl.addWidget(self.tabs)
         sl.addWidget(self.sewing)
         sl.addWidget(self.sensors)
@@ -243,14 +248,17 @@ class MainWindow(QMainWindow):
         self.act_calib.triggered.connect(self._confirm_calibration)
         self.act_clear = QAction("Acquitter les alarmes…", self)
         self.act_clear.triggered.connect(self._confirm_clear_alarms)
+        act_import_gcode = QAction("Importer un G-code…", self)
+        act_import_gcode.setShortcut(QKeySequence.StandardKey.Open)
+        act_import_gcode.triggered.connect(self._open_gcode_import)
         settings = QAction("Paramètres…", self)
         settings.setShortcut(QKeySequence("Ctrl+,"))
         settings.triggered.connect(self._open_settings)
         quit_action = QAction("Quitter", self)
         quit_action.setShortcut(QKeySequence.StandardKey.Quit)
         quit_action.triggered.connect(self.close)
-        for item in (self.act_disconnect, None, self.act_home, self.act_calib, self.act_clear, None,
-                     settings, None, quit_action):
+        for item in (self.act_disconnect, None, act_import_gcode, None, self.act_home, self.act_calib,
+                     self.act_clear, None, settings, None, quit_action):
             machine.addSeparator() if item is None else machine.addAction(item)
 
         sim = mb.addMenu("&Simulation")
@@ -301,12 +309,14 @@ class MainWindow(QMainWindow):
         self.plate.target_confirmed.connect(self._plate_confirmed)
         self.model.changed.connect(self._refresh)
         self.model.alarm_raised.connect(self._alarm_raised)
+        self.model.reboot_detected.connect(lambda: self.gcode_runner.abort("redémarrage de la carte"))
         c.message.connect(self._message)
         c.command_status.connect(lambda cmd, status: self.command_label.setText(f"{cmd}  —  {status}"))
         c.calibration_changed.connect(self.jog.set_progress)
         c.config_changed.connect(self._apply_config_to_ui)
         c.sewing_changed.connect(self._refresh)
         self.sewing.start_requested.connect(self._confirm_sewing_start)
+        self.sewing.speed_requested.connect(self._sewing_set_speed)
         self.sewing.stop_requested.connect(self._sewing_stop)
         lt = self.line_test
         self.line_panel.arm_requested.connect(self._confirm_line)
@@ -316,6 +326,17 @@ class MainWindow(QMainWindow):
         lt.finished.connect(self._line_finished)
         lt.running_changed.connect(self.line_panel.set_running)
         lt.trace_point.connect(self.plate.trace_add)
+        gr = self.gcode_runner
+        self.gcode_panel.program_changed.connect(self.plate.set_gcode_preview)
+        self.gcode_panel.start_requested.connect(self._confirm_gcode_start)
+        self.gcode_panel.pause_requested.connect(gr.request_pause)
+        self.gcode_panel.resume_requested.connect(gr.resume)
+        self.gcode_panel.stop_requested.connect(self.stop)
+        gr.progress.connect(self.gcode_panel.set_progress)
+        gr.state_changed.connect(self._gcode_state_changed)
+        gr.pause_requested.connect(self._gcode_pause_prompt)
+        gr.finished.connect(self._gcode_finished)
+        gr.trace_point.connect(self.plate.trace_add)
 
     # ---------------------------------------------------------------- liaison
 
@@ -361,6 +382,7 @@ class MainWindow(QMainWindow):
         link.status_received.connect(self.model.update_status)
         link.status_received.connect(self.controller.on_status)
         link.status_received.connect(self.line_test.on_status)
+        link.status_received.connect(self.gcode_runner.on_status)
         link.v1_status_received.connect(self.model.update_v1_status)
         link.state_changed.connect(lambda state, lk_=link: self._link_state_changed(lk_, state))
         link.traffic.connect(self.log.add_traffic)
@@ -385,6 +407,7 @@ class MainWindow(QMainWindow):
         self.model.set_link_state(state, link.protocol)
         if state is LinkState.LOST:
             self.line_test.abort("liaison perdue")
+            self.gcode_runner.abort("liaison perdue")
 
     def disconnect_link(self) -> None:
         if self.link is None:
@@ -422,24 +445,37 @@ class MainWindow(QMainWindow):
             return
         self.controller.stop()
         self.line_test.notify_stopped()
+        self.gcode_runner.notify_stopped()
         self.log.add_message("warning", "ARRÊT logiciel demandé")
         ui_log.warning("ARRÊT logiciel demandé")
 
-    def _confirm_sewing_start(self) -> None:
+    def _confirm_sewing_start(self, speed_pct: int = 100) -> None:
         decision = can_start_sewing(self.model.state, self.model.status)
         if not decision:
             self._message("warning", f"Moteur de couture : marche refusée ({decision.reason})")
             return
-        if self._confirm("Mettre le moteur de couture en marche",
-                         "Le relais va alimenter le moteur : l'aiguille pique à la vitesse réglée à la main "
-                         "sur la machine.\n\nMains et objets hors de la zone de l'aiguille ?"):
-            self.controller.set_sewing_motor(True)
+        if self.controller.sewing_dimmer_supported is False:
+            msg = ("Le relais va alimenter le moteur : l'aiguille pique à la vitesse réglée à la main "
+                   "sur la machine.\n\nMains et objets hors de la zone de l'aiguille ?")
+            target: int | bool = True
+        else:
+            msg = (f"Le variateur AC va alimenter le moteur à {speed_pct} %.\n\n"
+                   "Mains et objets hors de la zone de l'aiguille ?")
+            target = speed_pct
+        if self._confirm("Mettre le moteur de couture en marche", msg):
+            self.controller.set_sewing_motor(target)
+
+    def _sewing_set_speed(self, speed_pct: int) -> None:
+        self.controller.set_sewing_motor(speed_pct)
 
     def _sewing_stop(self) -> None:
         if not self.controller.set_sewing_motor(False):
             self.statusBar().showMessage("Moteur de couture : aucune carte qui pilote le relais", 4000)
 
     def _confirm_line(self, plan) -> None:
+        if self.gcode_runner.running:
+            self._message("warning", "Ligne refusée : un fichier G-code est en cours d'exécution")
+            return
         if not self._confirm(
                 "Armer la ligne de test",
                 f"Ligne de {plan.length_mm:g} mm à {plan.angle_deg:g}°, points de {plan.stitch_mm:g} mm "
@@ -455,6 +491,61 @@ class MainWindow(QMainWindow):
     def _line_finished(self, level: str, text: str) -> None:
         self.line_panel.set_progress(text)
         self._message(level, text)
+
+    def _open_gcode_import(self) -> None:
+        if self.gcode_runner.running:
+            self._message("warning", "Import impossible pendant l'exécution d'un fichier G-code")
+            return
+        self.tabs.setCurrentWidget(self.gcode_panel)
+        self.gcode_panel.choose_file()
+
+    def _confirm_gcode_start(self, program) -> None:
+        if self.line_test.running:
+            self._message("warning", "Exécution refusée : une ligne de test est en cours")
+            return
+        ok, reason = self.gcode_runner.can_start(program)
+        if not ok:
+            self._message("warning", f"Exécution G-code refusée : {reason}")
+            return
+        name = program.path.name if program.path else "G-code"
+        bounds = ""
+        if program.bounds_mm is not None:
+            x0, y0, x1, y1 = program.bounds_mm
+            bounds = f"\nEmprise : X [{x0:.1f} .. {x1:.1f}] mm, Y [{y0:.1f} .. {y1:.1f}] mm"
+        if not self._confirm(
+                "Exécuter le fichier G-code",
+                f"Fichier : {name}\n"
+                f"Instructions : {len(program.steps)} (G1 : {program.stitch_count}, "
+                f"G0 : {program.rapid_count}, pauses : {program.pause_count}){bounds}\n\n"
+                "Les commandes seront envoyées ligne par ligne avec attente d'acquittement (ok) "
+                "et de fin de mouvement (M111).\n\n"
+                "Rappel firmware v2 : M123 s'exécute en mode manuel (sans synchronisation sur la "
+                "fenêtre optique d'aiguille). Pour un essai réel, gardez l'aiguille / le tissu dégagés.\n\n"
+                "Lancer l'exécution ?"):
+            return
+        self.plate.trace_clear()
+        if self.gcode_runner.start(program):
+            self.tabs.setCurrentWidget(self.gcode_panel)
+
+    def _gcode_state_changed(self, state: str) -> None:
+        self.gcode_panel.set_runner_state(state)
+        self._refresh()
+
+    def _gcode_pause_prompt(self, message: str) -> None:
+        self._message("info", f"G-code en pause : {message}")
+        answer = QMessageBox.question(
+            self,
+            "Pause programme G-code",
+            f"{message}\n\nSouhaitez-vous reprendre l'exécution maintenant ?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.gcode_runner.resume()
+
+    def _gcode_finished(self, level: str, text: str) -> None:
+        self._message(level, text)
+        self._refresh()
 
     def _speed_changed(self, value: float) -> None:
         self.controller.jog_speed_mm_s = value
@@ -639,15 +730,28 @@ class MainWindow(QMainWindow):
 
         move = can_move(state, st)
         homed = bool(st and st.homed)
+        gcode_busy = self.gcode_runner.running
         self.jog.update_state(
-            can_move=bool(move), reason=move.reason, homed=homed,
+            can_move=bool(move) and not gcode_busy,
+            reason=("exécution G-code en cours" if gcode_busy else move.reason),
+            homed=homed,
             cap=None if homed else speed_cap(cfg, False),
-            can_home=bool(can_home(state, st)), calibrating=self.controller.calibrating)
+            can_home=bool(can_home(state, st)) and not gcode_busy,
+            calibrating=self.controller.calibrating)
 
-        self.sewing.refresh(m, self.controller.sewing_request, can_start_sewing(state, st),
-                            self.controller.can_stop_sewing)
+        self.sewing.refresh(
+            m,
+            self.controller.sewing_request,
+            can_start_sewing(state, st),
+            self.controller.can_stop_sewing,
+            dimmer_supported=self.controller.sewing_dimmer_supported,
+            sewing_status=self.controller.sewing_status,
+        )
         self.sensors.refresh(m, cfg.safety.watchdog_enabled)
         self.line_panel.refresh(m, cfg)
+        other_busy = self.line_test.running or self.controller.calibrating or self.controller.jogging
+        self.gcode_panel.refresh(
+            m, cfg, self.gcode_runner.can_start(self.gcode_panel.program), other_busy=other_busy)
         self._refresh_alarm_banner(state, st)
 
         self.connect_button.setText("Déconnecter" if connected else "Connecter…")

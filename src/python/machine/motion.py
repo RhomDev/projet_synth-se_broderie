@@ -35,6 +35,7 @@ CALIBRATION_TIMEOUT_S = 300.0
 class MotionController(QObject):
     message = Signal(str, str)  # niveau (info, warning, error), texte
     command_status = Signal(str, str)  # commande, statut (envoyée, confirmée, refusée…)
+    command_result = Signal(object)  # CommandResult
     calibration_changed = Signal(str)  # avancement ; chaîne vide = terminé
     config_changed = Signal()
     sewing_changed = Signal()  # demande de marche/arrêt du moteur de couture envoyée ou close
@@ -54,6 +55,8 @@ class MotionController(QObject):
         self.jog_accel_mm_s2 = config.manual.accel_mm_s2
         # Moteur de couture : état demandé, en attente de confirmation par « ac » (M111).
         self.sewing_request: bool | None = None
+        self.sewing_status: p.SewingStatus | None = None
+        self.sewing_dimmer_supported: bool | None = None  # sondé par M141 à la connexion
         self._sewing_off_by_app = False  # dernier arrêt demandé par l'application
         self._sewing_was_on = False
         model.reboot_detected.connect(self._on_reboot)
@@ -72,6 +75,8 @@ class MotionController(QObject):
         self._sent.clear()
         self._jog = (0, 0)
         self.sewing_request = None
+        self.sewing_status = None
+        self.sewing_dimmer_supported = None
         self._sewing_was_on = False
         self.sewing_changed.emit()
         if self._calib:
@@ -98,9 +103,12 @@ class MotionController(QObject):
     def _initialize(self) -> None:
         """Réglages envoyés à chaque connexion (la carte redémarre à l'ouverture du port)."""
         self._last_limits = None
+        self.sewing_status = None
+        self.sewing_dimmer_supported = None
         self._send(p.set_mode(manual=True))
         self._send_watchdog()
         self._ensure_limits(self.effective_speed())
+        self._send(p.read_sewing_status())  # sonde M141 (variateur AC)
 
     def apply_config(self, config: AppConfig) -> None:
         self.config = config
@@ -134,9 +142,20 @@ class MotionController(QObject):
         if result.command.code == p.SEWING_MOTOR_CODE and result.outcome is not Outcome.CONFIRMED:
             self.sewing_request = None  # la carte n'a pas accepté : l'état affiché reste celui de « ac »
             self.sewing_changed.emit()
+        if result.command.code == p.SEWING_STATUS_CODE:
+            if result.outcome is Outcome.CONFIRMED and result.reply is not None:
+                self.sewing_dimmer_supported = True
+                self.sewing_status = p.SewingStatus.from_reply(result.reply)
+                self.sewing_changed.emit()
+            elif result.reply is not None and result.reply.error is p.ErrorCode.UNKNOWN_COMMAND:
+                self.sewing_dimmer_supported = False
+                self.sewing_status = None
+                self.sewing_changed.emit()
         if result.outcome is Outcome.SENT:
             pass  # ligne v1 : envoyée, aucun accusé possible (affiché dans la barre d'état)
         elif result.outcome is Outcome.CONFIRMED:
+            if result.command.code == p.SEWING_MOTOR_CODE and self.sewing_dimmer_supported:
+                self.refresh_sewing_status()
             if result.command.code == 113 and result.reply:
                 self.model.watchdog_ms = result.reply.values.get("T", 0)
                 self.model.changed.emit()
@@ -156,6 +175,7 @@ class MotionController(QObject):
                 self._calib["confirmed"] = True
             else:
                 self._abort_calibration(f"{text} {status}")
+        self.command_result.emit(result)
 
     def send(self, command, urgent: bool = False) -> int | None:
         """Envoi direct (ligne de test). Les vérifications sont à la charge de l'appelant."""
@@ -287,8 +307,9 @@ class MotionController(QObject):
 
     # ------------------------------------------------- moteur de couture
 
-    def set_sewing_motor(self, on: bool) -> bool:
-        """Marche (après contrôle) ou arrêt (toujours tenté, prioritaire) du moteur de couture."""
+    def set_sewing_motor(self, speed: int | bool) -> bool:
+        """Marche (0..100 % ou True, après contrôle) ou arrêt (0 ou False, toujours tenté, prioritaire)."""
+        on = bool(speed) if isinstance(speed, bool) else int(speed) > 0
         if on:
             decision = can_start_sewing(self.model.state, self.model.status)
             if not decision:
@@ -296,15 +317,24 @@ class MotionController(QObject):
                 return False
             self._sewing_off_by_app = False
             self.sewing_request = True
-            self._send(p.set_sewing_motor(True))
+            self._send(p.set_sewing_motor(speed))
         else:
             if not self._can_send_sewing_off():
                 return False
             self._sewing_off_by_app = True
             self.sewing_request = False
-            self._send(p.set_sewing_motor(False), urgent=True)
+            self._send(p.set_sewing_motor(0), urgent=True)
         self.sewing_changed.emit()
         return True
+
+    def refresh_sewing_status(self) -> None:
+        """Interroge M141 si le firmware gère le variateur AC."""
+        if (
+            self._link is not None
+            and self._link.protocol == 2
+            and self.sewing_dimmer_supported is not False
+        ):
+            self._send(p.read_sewing_status())
 
     @property
     def can_stop_sewing(self) -> bool:

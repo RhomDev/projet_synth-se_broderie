@@ -81,7 +81,8 @@ Unités : positions en micropas (int32) ; vitesses dans l'unité v1 (−32 768 �
 | `M122` | `X<dx>` et/ou `Y<dy>` | déplacement relatif (µpas), profil trapèze | `ok M122 X<dx> Y<dy>` (accepté, pas terminé) |
 | `M123` | `X<x>` et/ou `Y<y>` | déplacement absolu (µpas) ; refusé si l'origine de l'axe n'est pas faite | `ok M123 X<x> Y<y>` |
 | `M130` | `X1` et/ou `Y1`, `F<v>` optionnel | prise d'origine : vers Xmin/Ymin à la vitesse F, recul lent jusqu'au relâchement, position = 0 | `ok M130 X<0/1> Y<0/1> F<v>` (démarrée) |
-| `M140` | `S0` ou `S1` | moteur de couture : `S1` = relais en marche, `S0` = relais coupé (§ 3.7) | `ok M140 S<état du relais>` |
+| `M140` | `S0`…`S100` | moteur de couture : `S0` = arrêté, `S1`…`S100` = consigne variateur AC en % (ou `S1` = relais en marche) (§ 3.7) | `ok M140 S<consigne>` |
+| `M141` | — | état détaillé du variateur AC (`sc`, `sv`, `sec`, `f10`, `dl`, `w`) | `ok M141 sc=… sv=… sec=… f10=… dl=… w=0` |
 
 Règles :
 - `M120`, `M122`, `M123` et `M130` ne sont acceptés **qu'en mode manuel** (première version).
@@ -105,7 +106,7 @@ ok M111 t=123456 x=1200 y=3400 vx=0 vy=-800 es=0 win=1 mode=1 home=3 mv=2 al=0 v
 | `mode` | 0/1 | 0 broderie, 1 manuel |
 | `home` | 0–3 | bit 0 : origine X faite ; bit 1 : origine Y faite |
 | `mv` | 0–3 | bit 0 : X en mouvement ; bit 1 : Y en mouvement |
-| `al` | 0–15 | bit 0 chien de garde, bit 1 erreur de réception (**bloquants**) ; bit 2 / 3 : fin de course X / Y touchée pendant un mouvement (information) |
+| `al` | 0–31 | bit 0 chien de garde, bit 1 erreur de réception (**bloquants**) ; bit 2 / 3 : fin de course X / Y ; bit 4 (`0x10`) : secteur perdu, moteur coupé (information) |
 | `va` | uint32 | durée de la dernière fenêtre en µs (32 bits) ; **0 tant qu'aucune fenêtre complète n'a été mesurée** |
 | `ac` | 0/1 | relais du moteur de couture commandé en marche (état de la sortie PD2, **pas une mesure de rotation**). Dernier champ ; absent dans les firmwares d'avant le 09/12/2026 : l'application en déduit que le relais n'est pas géré |
 
@@ -120,6 +121,7 @@ ok M111 t=123456 x=1200 y=3400 vx=0 vy=-800 es=0 win=1 mode=1 home=3 mv=2 al=0 v
 | 5 | commande réservée au mode manuel |
 | 6 | alarme bloquante active (acquitter par `M114`) |
 | 7 | ligne trop longue ou mal formée |
+| 8 | secteur absent (aucun passage à zéro détecté sur PD3) |
 
 ### 3.5 Valeurs au démarrage
 
@@ -144,9 +146,16 @@ Ajoutée en écrivant le firmware (à valider) :
 
 6. `M112 S0` (retour en mode broderie) arrête les mouvements v2 en cours (`M120` à `M130`), qui sont réservés au mode manuel. Les lignes `X…`/`Y…` ne sont pas touchées.
 
-### 3.7 Moteur de couture (relais, ajouté le 09/12/2026)
+### 3.7 Moteur de couture (relais ou variateur AC)
 
-Matériel : moteur 230 V AC sur le contact **NO** du relais (relais au repos = moteur arrêté) ; commande du relais sur **PD2 = D19** de l'ATmega2560 (connecteur Z+ / Z_MAX de la MKS Base). Attention : PD2 n'est **pas** D2 (D2 = PE4 = fin de course X+). Le niveau actif (haut ou bas) se règle par la constante `RELAIS_ACTIF_HAUT` du firmware.
+Deux firmwares v2 coexistent :
+- **Variateur AC (`src/arduino/controle_moteur_v2_1/`)** : contrôle de phase sur secteur 230 V AC.
+  - Passage à zéro (H11AA1) sur **PD3 = INT3 = D18**, front descendant, **sans pull-up interne** (pull-down externe 10 kΩ).
+  - Commande du MOC3021M sur **PC6 = D31**, **active-low** (`0 V` = LED allumée, `5 V` = LED éteinte). `PC6` n'est plus utilisé comme voyant de fenêtre aiguille (seul `PC4 = D33` reste voyant).
+  - Timer 1 en mode CTC (prescaler 8, 0,5 µs/tick) : impulsion de 50 µs, retard de 400 µs (100 %) à 9 400 µs (0 %).
+  - `M140 S<0..100>` règle la consigne en % (avec rampe côté firmware à la montée/descente, et coupure immédiate sur `S0`). Refusé avec `err M140 8` si le secteur est absent.
+  - `M141` renvoie `ok M141 sc=<consigne> sv=<rampe> sec=<0/1> f10=<Hz*10> dl=<delai_us> w=0`.
+- **Relais simple (`src/arduino/controle_moteur_v2/`)** : commande tout-ou-rien sur **PD2 = D19** (`M140 S0/S1`, `M141` absent).
 
 | Commande | Réponse | Refus |
 | :--- | :--- | :--- |

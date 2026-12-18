@@ -30,11 +30,7 @@ La cinématique d'une brodeuse numérique se distingue fondamentalement d'une fr
 * **Imprimante 3D / CNC :** Déplacement continu et régulier de l'outil pendant l'extrusion ou l'usinage.
 * **Brodeuse CNC :** Mouvement **strictement discontinu**.
   * Pendant que l'aiguille perce le tissu (cycle inférieur, formation de la boucle avec la canette), le tissu doit être **parfaitement immobile**.
-<<<<<<< HEAD
-  * Dès que la pointe de l'aiguille quitte la surface du tissu (détecté par le `[[Capteur_Fin_de_Course_Aiguille|fin de course aiguille]]` et suivi par l'`[[Encodeur_Rotatif_SEN0230|encodeur rotatif SEN0230]]`), une fenêtre de tir mécanique s'ouvre.
-=======
-  * Dès que la pointe de l'aiguille quitte la surface du tissu (détecté par la [[Fourche_Optique_H21A1|fourche optique H21A1]]`), une fenêtre de tir mécanique s'ouvre.
->>>>>>> ce25f4e (Fix: résolution conflit workspace.json)
+  * Dès que la pointe de l'aiguille quitte la surface du tissu (détecté par les [[Capteur_Optique_TCST2300|capteurs optiques TCST2300]] sur `D51`/`D53`), une fenêtre de tir mécanique s'ouvre.
   * Le cadre doit alors exécuter l'incrément de déplacement $(\Delta X, \Delta Y)$ correspondant au point de broderie suivant, puis s'immobiliser avant la prochaine pénétration.
 
 ```
@@ -62,15 +58,14 @@ Cette finesse de pas garantit une excellente définition des contours de broderi
 ---
 
 ## 4. Tâches Mécaniques & Améliorations en Cours (Novembre 2026)
-- [ ] **Revoir le design du plateau de travail :** Adapter les dimensions utiles, renforcer la rigidité structurelle et prévoir les fixations rapides du cadre.
+- [x] **Conception CAO plateau & supports (`hardware/meca/`) :** `tuillère_broderie.prt`, `tuillère_broderie_axe_x.prt`, `support_led_capteur_V2.prt`, `Assemblage_boitier_variateur.prt`.
 - [ ] **Fins de course du plateau (X et Y) :** Intégrer les supports et câbler les butées de fin de course (*Endstops*) pour le homing automatique des deux axes.
 - [ ] Vérifier la perpendicularité rigoureuse entre l'axe $X$ et l'axe $Y$.
 - [ ] Mesurer et régler la tension des courroies crantées pour éliminer tout jeu d'inversion.
-- [ ] Installer le support et la came pour le `[[Capteur_Fin_de_Course_Aiguille|fin de course aiguille]]`.
-- [ ] Imprimer la poulie crantée (16-18 dents) et fixer l'`[[Encodeur_Rotatif_SEN0230|encodeur SEN0230]]` sur le châssis.
+- [x] Installer le support des capteurs optiques TCST2300 (`support_led_capteur_V2.prt`).
 
 ---
 **Voir aussi :**
-* [[Cahier_des_Charges|Cahier des Charges du Module]]`
-* [[Carte_MKS_Base_V1_4|Carte MKS Base V1.4]]`
-* [[Fourche_Optique_H21A1|Capteur de Position Aiguille H21A1]]`
+* [[Cahier_des_Charges|Cahier des Charges du Module]]
+* [[Carte_MKS_Base_V1_4|Carte MKS Base V1.4]]
+* [[Capteur_Optique_TCST2300|Capteurs Optiques TCST2300]]

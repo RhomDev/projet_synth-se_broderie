@@ -252,6 +252,16 @@ class PlateView(QGraphicsView):
         self._preview.setZValue(22)
         self._preview.setToolTip("Ligne de test prévue (repères : points)")
         self._scene.addItem(self._preview)
+        self._gcode_rapid = QGraphicsPathItem()
+        self._gcode_rapid.setPen(_cosmetic(theme.TEXT_DIM, 1.1, Qt.PenStyle.DotLine))
+        self._gcode_rapid.setZValue(20)
+        self._gcode_rapid.setToolTip("Déplacements rapides G-code (G0)")
+        self._scene.addItem(self._gcode_rapid)
+        self._gcode_stitch = QGraphicsPathItem()
+        self._gcode_stitch.setPen(_cosmetic(theme.WARNING, 1.6))
+        self._gcode_stitch.setZValue(21)
+        self._gcode_stitch.setToolTip("Trajet G-code (G1)")
+        self._scene.addItem(self._gcode_stitch)
         self._trace = QGraphicsPathItem()
         self._trace.setPen(_cosmetic(theme.ACCENT, 2.0))
         self._trace.setZValue(23)
@@ -416,6 +426,18 @@ class PlateView(QGraphicsView):
                 path.moveTo(cx - half * nx, cy - half * ny)
                 path.lineTo(cx + half * nx, cy + half * ny)
         self._preview.setPath(path)
+
+    def set_gcode_preview(self, program) -> None:
+        """Affiche la prévisualisation d'un ``GcodeProgram`` (``G1`` et ``G0``) ; ``None`` l'efface."""
+        stitch_path = QPainterPath()
+        rapid_path = QPainterPath()
+        if program is not None:
+            for seg in program.segments:
+                target = rapid_path if seg.rapid else stitch_path
+                target.moveTo(seg.x0, seg.y0)
+                target.lineTo(seg.x1, seg.y1)
+        self._gcode_stitch.setPath(stitch_path)
+        self._gcode_rapid.setPath(rapid_path)
 
     def trace_clear(self) -> None:
         self._trace_path = None

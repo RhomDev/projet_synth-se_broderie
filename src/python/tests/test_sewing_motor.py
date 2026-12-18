@@ -25,6 +25,24 @@ class ProtocolTest(unittest.TestCase):
     def test_encoding(self):
         self.assertEqual(p.set_sewing_motor(True).encode(), b"M140 S1\n")
         self.assertEqual(p.set_sewing_motor(False).encode(), b"M140 S0\n")
+        self.assertEqual(p.set_sewing_motor(50).encode(), b"M140 S50\n")
+        self.assertEqual(p.set_sewing_motor(100).encode(), b"M140 S100\n")
+        self.assertEqual(p.set_sewing_motor(0).encode(), b"M140 S0\n")
+        self.assertEqual(p.read_sewing_status().encode(), b"M141\n")
+        with self.assertRaises(ValueError):
+            p.set_sewing_motor(101)
+        with self.assertRaises(ValueError):
+            p.set_sewing_motor(-1)
+
+    def test_m141_parsing(self):
+        rep = p.parse_reply("ok M141 sc=50 sv=40 sec=1 f10=500 dl=5800 w=0")
+        st = p.SewingStatus.from_reply(rep)
+        self.assertEqual(st.target_pct, 50)
+        self.assertEqual(st.current_pct, 40)
+        self.assertTrue(st.mains_ok)
+        self.assertAlmostEqual(st.freq_hz, 50.0)
+        self.assertEqual(st.delay_us, 5800)
+        self.assertEqual(st.window_us, 0)
 
     def test_flags(self):
         on, off = p.set_sewing_motor(True), p.set_sewing_motor(False)
@@ -60,8 +78,32 @@ class SimulatorTest(unittest.TestCase):
         self.assertIs(status(self.sim).sewing_motor, False)
 
     def test_bad_parameters(self):
-        for line in ("M140", "M140 S2", "M140 S1 X1"):
+        for line in ("M140", "M140 S101", "M140 S-1", "M140 S1 X1"):
             self.assertEqual(send(self.sim, line), "err M140 2", line)
+
+    def test_dimmer_speed_and_m141(self):
+        self.assertEqual(send(self.sim, "M140 S50"), "ok M140 S50")
+        self.assertIs(status(self.sim).sewing_motor, True)
+        st = p.SewingStatus.from_reply(p.parse_reply(send(self.sim, "M141")))
+        self.assertEqual(st.target_pct, 50)
+        self.assertEqual(st.current_pct, 50)
+        self.assertTrue(st.mains_ok)
+        self.assertAlmostEqual(st.freq_hz, 50.0)
+        self.assertEqual(st.delay_us, 4900)
+        send(self.sim, "M140 S0")
+        st0 = p.SewingStatus.from_reply(p.parse_reply(send(self.sim, "M141")))
+        self.assertEqual(st0.target_pct, 0)
+        self.assertEqual(st0.delay_us, 0)
+
+    def test_no_mains_refuses_start_and_cuts_running_motor(self):
+        self.sim.set_mains(False)
+        self.assertEqual(send(self.sim, "M140 S50"), "err M140 8")
+        self.sim.set_mains(True)
+        self.assertEqual(send(self.sim, "M140 S50"), "ok M140 S50")
+        self.sim.set_mains(False)
+        st = status(self.sim)
+        self.assertFalse(st.sewing_motor)
+        self.assertTrue(st.alarms & p.Alarm.MOTOR_NO_MAINS)
 
     def test_m110_cuts_relay(self):
         send(self.sim, "M140 S1")

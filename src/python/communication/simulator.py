@@ -129,6 +129,8 @@ class SimulatedMachine:
         # False : firmware v2 d'avant le relais, pour tester l'interface dans ce cas.
         self.sewing_relay = sewing_relay and firmware_version == 2
         self._relay = False
+        self._motor_pct = 0
+        self._mains_ok = True
         self._sew_rpm = 0.0
         self._sew_t0 = 0.0
         self._axes = {
@@ -212,10 +214,21 @@ class SimulatedMachine:
         powered = self._relay if self.sewing_relay else True  # sans relais piloté : alimenté à la main
         return bool(self._sew_rpm) and powered
 
+    def set_mains(self, ok: bool) -> None:
+        """Simule la présence ou la perte du secteur 230 V (détection ZC sur PD3)."""
+        with self._lock:
+            self._advance()
+            self._mains_ok = bool(ok)
+            if not self._mains_ok and self._relay:
+                self._set_relay(False)
+                self._alarms |= Alarm.MOTOR_NO_MAINS
+
     def _set_relay(self, on: bool) -> None:
-        """Change l'état du relais ; l'aiguille s'arrête là où elle est (fenêtre fermée)."""
+        """Change l'état du relais/variateur ; l'aiguille s'arrête là où elle est (fenêtre fermée)."""
         was_turning = self._sewing_turning()
         self._relay = on
+        if not on:
+            self._motor_pct = 0
         now = self._clock()
         if not was_turning and self._sewing_turning():
             self._sew_t0 = now
@@ -459,15 +472,31 @@ class SimulatedMachine:
     def _m140(self, p: dict[str, int]) -> str:
         if not self.sewing_relay:
             return self._err(140, ErrorCode.UNKNOWN_COMMAND)
-        if not self._only(p, "S") or p.get("S") not in (0, 1):
+        s = p.get("S")
+        if not self._only(p, "S") or s is None or not (0 <= s <= 100):
             return self._err(140, ErrorCode.BAD_PARAMETER)
-        if p["S"]:
+        if s > 0:
             if self._alarms & BLOCKING_ALARMS:
                 return self._err(140, ErrorCode.ALARM_ACTIVE)
+            if not self._mains_ok:
+                return self._err(140, ErrorCode.NO_MAINS)
+            self._motor_pct = s
             self._set_relay(True)
         else:
             self._set_relay(False)  # l'arrêt est toujours accepté
-        return f"ok M140 S{int(self._relay)}"
+        return f"ok M140 S{self._motor_pct}"
+
+    def _m141(self, p: dict[str, int]) -> str:
+        if not self.sewing_relay:
+            return self._err(141, ErrorCode.UNKNOWN_COMMAND)
+        if not self._only(p, ""):
+            return self._err(141, ErrorCode.BAD_PARAMETER)
+        delay_us = 0 if self._motor_pct == 0 else int(9400 - (9000 * self._motor_pct) // 100)
+        f10 = 500 if self._mains_ok else 0
+        return (
+            f"ok M141 sc={self._motor_pct} sv={self._motor_pct} "
+            f"sec={int(self._mains_ok)} f10={f10} dl={delay_us} w=0"
+        )
 
     # ---------------------------------------------------------------- physique
 
